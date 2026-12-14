@@ -1,0 +1,32 @@
+project_id = "vedha-mobiles-v2"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/reset-password"]
+enable_signup = false
+minimum_password_length = 8
+
+[functions.invite-staff]
+verify_jwt = false
+
+[functions.create-staff]
+verify_jwt = false
+

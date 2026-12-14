@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { Barcode, Download, IndianRupee, PackagePlus, Printer } from 'lucide-react'
+import JsBarcode from 'jsbarcode'
+import { allRows, db, errorText, result } from '../api'
+import { categoryLabelCode, readCategoryLabel, resolveLabelCategory } from '../categoryLabels'
+import { money, paise, type Category } from '../domain'
+import { Button, Empty, ErrorLine, Field, PageHeading } from '../ui'
+import { useWorkspace } from '../workspace'
+
+const sizes = [[25,15],[30,15],[40,20],[50,25],[50,30]]
+type Label = { code: string; name: string; price: number }
+
+function LabelPreview({ label, width, height, copies, logo, showLogo }: {
+  label: Label; width: number; height: number; copies: number; logo: string; showLogo: boolean
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [source, setSource] = useState('')
+  const { code, name, price } = label
+
+  useEffect(() => {
+    if (!canvas.current) return
+    JsBarcode(canvas.current, code, { format: 'CODE128', width: 3, height: 72, displayValue: false, margin: 0, marginLeft: 30, marginRight: 30 })
+    setSource(canvas.current.toDataURL('image/png'))
+  }, [code])
+
+  return <>
+    <canvas ref={canvas} hidden />
+    <style media="print">{'@page { size: ' + width + 'mm ' + height + 'mm; margin: 0; }'}</style>
+    <div className="row label-tools">
+      {source && <a className="button quiet" href={source} download={code + '.png'}><Download size={16} /> Barcode PNG</a>}
+      <Button className="primary" disabled={!source} onClick={() => window.print()}><Printer size={16} /> Print labels</Button>
+      <Link className="button quiet" to="/stock/receive" state={{ barcode: code }}><PackagePlus size={16} /> Receive stock</Link>
+    </div>
+    <div className="label-sheet">
+      {Array.from({ length: copies }, (_, index) => <div key={index} className="barcode-label" style={{ width: width + 'mm', height: height + 'mm' }}>
+        <div>{showLogo && <img className="barcode-logo" src={logo} alt="" />}<strong title={name}>{name}</strong></div>
+        <strong className="barcode-price">{money(price)}</strong>
+        {source && <img className="barcode-image" src={source} alt={'Barcode ' + code} />}
+        <small>{code}</small>
+      </div>)}
+    </div>
+  </>
+}
+
+export default function BarcodeLabels() {
+  const { shop, logo } = useWorkspace()
+  const [categoryId, setCategoryId] = useState('')
+  const [price, setPrice] = useState('')
+  const [label, setLabel] = useState<Label | null>(null)
+  const [size, setSize] = useState('3')
+  const [customSize, setCustomSize] = useState([50,25])
+  const [copies, setCopies] = useState(1)
+  const [showLogo, setShowLogo] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const categories = useQuery({
+    queryKey: ['categories',shop.id],
+    queryFn: () => allRows<Category>('categories',shop.id,'*','name'),
+  })
+  const [width,height] = size === 'custom' ? customSize : sizes[Number(size)]
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setLabel(null)
+    try {
+      const entries = categories.data ?? []
+      const category = entries.find(entry => entry.id === categoryId)
+      if (!category) throw new Error('Select a category.')
+      const rate = paise(price)
+      const code = categoryLabelCode(category.id, rate)
+      const decoded = readCategoryLabel(code)
+      if (!decoded || resolveLabelCategory(entries, decoded.key)?.id !== category.id) throw new Error('This category cannot be encoded.')
+
+      const [barcode, sku] = await Promise.all([
+        db().from('item_codes').select('code').eq('shop_id',shop.id).eq('code',code).maybeSingle(),
+        db().from('products').select('sku').eq('shop_id',shop.id).eq('sku',code).maybeSingle(),
+      ])
+      const hasBarcode = result(barcode)
+      const hasSku = result(sku)
+      if (hasBarcode || hasSku) throw new Error('This code is already assigned to a product or device. Use its existing barcode.')
+      setLabel({ code, name: category.name, price: rate })
+    } catch (issue) { setError(errorText(issue)) }
+    finally { setBusy(false) }
+  }
+
+  return <>
+    <PageHeading title="Barcode Labels" description="Choose a category and enter a selling price to print a label." />
+    <div className="settings-layout">
+      <section className="panel form-panel form-stack label-settings">
+        <form className="form-stack" onSubmit={event => void generate(event)}>
+          <div className="field">
+            <label htmlFor="label-category">Category</label>
+            <select id="label-category" required value={categoryId} disabled={busy || categories.isLoading}
+              onChange={event => { setCategoryId(event.target.value); setLabel(null); setError('') }}>
+              <option value="">{categories.isLoading ? 'Loading categories…' : 'Select category'}</option>
+              {categories.data?.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="label-price">Selling price</label>
+            <div className="input-icon"><IndianRupee size={16} aria-hidden="true" />
+              <input id="label-price" required inputMode="decimal" value={price} disabled={busy || !categoryId} placeholder="0.00"
+                onChange={event => { setPrice(event.target.value); setLabel(null); setError('') }} />
+            </div>
+          </div>
+          {categories.data?.length === 0 && <p className="muted">Add a category before generating labels.</p>}
+          <ErrorLine text={error || categories.error?.message} />
+          <Button type="submit" className="primary" disabled={busy || !categoryId || !price.trim()}>
+            <Barcode size={17} /> {busy ? 'Generating…' : 'Generate label'}
+          </Button>
+        </form>
+        {label && <details className="label-options">
+          <summary>Print options</summary>
+          <div className="form-stack">
+            <div className="form-grid">
+              <Field label="Label size"><select value={size} onChange={event => setSize(event.target.value)}>
+                {sizes.map(([w,h],index) => <option key={w + ':' + h} value={index}>{w} × {h} mm</option>)}
+                <option value="custom">Custom</option>
+              </select></Field>
+              <Field label="Copies"><input type="number" min="1" max="100" value={copies}
+                onChange={event => setCopies(Math.max(1,Math.min(100,Math.trunc(Number(event.target.value)))))} /></Field>
+            </div>
+            {size === 'custom' && <div className="form-grid">{customSize.map((value,index) => <Field key={index} label={index ? 'Height (mm)' : 'Width (mm)'}>
+              <input type="number" min={index ? '12' : '25'} max="100" value={value}
+                onChange={event => setCustomSize(current => current.map((dimension,i) => i === index ? Math.min(100,Math.max(index ? 12 : 25,Number(event.target.value))) : dimension))} />
+            </Field>)}</div>}
+            <label className="check"><input type="checkbox" checked={showLogo} onChange={event => setShowLogo(event.target.checked)} /> Show logo</label>
+          </div>
+        </details>}
+      </section>
+      <section className="panel form-panel label-preview" aria-label="Label preview">
+        {label ? <LabelPreview key={label.code} label={label} width={width} height={height} copies={copies} logo={logo} showLogo={showLogo} />
+          : <Empty title="Label preview" message="Generate a label to preview and print it." />}
+      </section>
+    </div>
+  </>
+}
