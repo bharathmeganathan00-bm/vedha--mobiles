@@ -12,13 +12,16 @@ import { originalLogo } from './branding'
 import { can, displayRole, type Shop, type Staff } from './domain'
 import { Workspace } from './workspace'
 import { Button, Empty, ErrorLine, Loading, Modal } from './ui'
+import { Localized, NoTranslate, useLanguage } from './locale'
 import Login from './pages/Login'
 
 const Billing = lazy(() => import('./pages/Billing'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Sales = lazy(() => import('./pages/Sales'))
+const CustomerRequests = lazy(() => import('./pages/CustomerRequests'))
 const InvoicePage = lazy(() => import('./pages/InvoicePage'))
 const Inventory = lazy(() => import('./pages/Inventory'))
+const Spares = lazy(() => import('./pages/Spares'))
 const StockIntake = lazy(() => import('./pages/StockIntake'))
 const BarcodeLabels = lazy(() => import('./pages/BarcodeLabels'))
 const Business = lazy(() => import('./pages/Business'))
@@ -30,10 +33,12 @@ const navigation = [
     { path: '/', label: 'Billing Counter', icon: ShoppingCart, right: 'bill' },
     { path: '/dashboard', label: 'Dashboard', icon: Gauge, right: 'reports' },
     { path: '/sales', label: 'Sales & Invoices', icon: ReceiptText, right: 'sales' },
+    { path: '/customer-requests', label: 'Customer Requests', icon: ClipboardList, right: 'bill' },
     { path: '/cash', label: 'Cash Register', icon: Wallet, right: 'cash' },
   ] },
   { name: 'Inventory', items: [
     { path: '/products', label: 'Products', icon: Package, right: 'inventory' },
+    { path: '/spares', label: 'Spare Parts', icon: Wrench, right: 'inventory' },
     { path: '/mobiles', label: 'Mobile Inventory', icon: Smartphone, right: 'inventory' },
     { path: '/categories', label: 'Categories', icon: Tags, right: 'inventory' },
     { path: '/barcodes', label: 'Barcode Labels', icon: Barcode, right: 'inventory' },
@@ -53,6 +58,7 @@ const navigation = [
 ]
 
 function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
+  const { t } = useLanguage()
   const query = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -98,25 +104,25 @@ function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
     return billingOnly ? <Navigate to="/" replace /> : <Empty title="Access restricted" message="Choose a section available to your role." />
   }
 
-  return <Workspace.Provider value={{ shop, staff, logo }}>
+  return <Localized><Workspace.Provider value={{ shop, staff, logo }}>
     <div className={'app-layout ' + (collapse ? 'sidebar-collapsed ' : '') + (mobileMenu ? 'mobile-menu-open' : '')}>
-      {mobileMenu && <button aria-label="Close menu" className="sidebar-scrim" onClick={() => setMobileMenu(false)} />}
+      {mobileMenu && <button aria-label={t('Close menu')} className="sidebar-scrim" onClick={() => setMobileMenu(false)} />}
       <aside className="sidebar">
-        <div className="sidebar-brand"><div className="logo-frame"><img src={logo} alt="" /></div><div><strong>{shop.name}</strong><small>Retail workspace</small></div></div>
+        <div className="sidebar-brand"><div className="logo-frame"><img src={logo} alt="" /></div><div><strong><NoTranslate>{shop.name}</NoTranslate></strong><small>Retail workspace</small></div></div>
         <nav aria-label="Main navigation">{visible.map(group => group.items.length > 0 && <div className="nav-group" key={group.name}>
-          <p>{group.name}</p>{group.items.map(({ path, label, icon: Icon }) => <NavLink title={label} key={path} to={path} end={path === '/'} onClick={() => setMobileMenu(false)}><Icon size={17} /><span>{label}</span></NavLink>)}
+          <p>{t(group.name)}</p>{group.items.map(({ path, label, icon: Icon }) => <NavLink title={t(label)} key={path} to={path} end={path === '/'} onClick={() => setMobileMenu(false)}><Icon size={17} /><span>{t(label)}</span></NavLink>)}
         </div>)}</nav>
-        <button className="sidebar-collapse" onClick={() => setCollapse(!collapse)} aria-label={collapse ? 'Expand sidebar' : 'Collapse sidebar'}>
-          {collapse ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}<span>Collapse sidebar</span>
+        <button className="sidebar-collapse" onClick={() => setCollapse(!collapse)} aria-label={t(collapse ? 'Expand sidebar' : 'Collapse sidebar')}>
+          {collapse ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}<span>{t(collapse ? 'Expand sidebar' : 'Collapse sidebar')}</span>
         </button>
       </aside>
       <div className="app-content">
         <header className="topbar">
           <Button className="icon-button mobile-toggle" aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu} onClick={() => setMobileMenu(!mobileMenu)}><Menu size={20} /></Button>
-          <div className="breadcrumbs">Workspace <ChevronRight size={14} /> <strong>{section?.label}</strong></div>
+          <div className="breadcrumbs">{t('Workspace')} <ChevronRight size={14} /> <strong>{section ? t(section.label) : ''}</strong></div>
           <div className="top-actions">
-            {!billingOnly && <button className="global-search" aria-label="Search workspace" onClick={() => setSearch('')}><Search size={15} /><span>Search workspace</span></button>}
-            <span className={'connection ' + (online ? 'connected' : '')}><i />{online ? 'Online' : 'Offline'}</span>
+            {!billingOnly && <button className="global-search" aria-label={t('Search workspace')} onClick={() => setSearch('')}><Search size={15} /><span>{t('Search workspace')}</span></button>}
+            <span className={'connection ' + (online ? 'connected' : '')}><i />{t(online ? 'Online' : 'Offline')}</span>
             {can(staff.role, 'inventory') && <Button className="icon-button" aria-label="Notifications" onClick={() => setNotify(true)}><Bell size={18} /></Button>}
             <Button className="icon-button" aria-label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</Button>
             <button className="profile" onClick={() => setProfile(true)} aria-label="Staff profile">
@@ -129,8 +135,10 @@ function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
           <Route path="/dashboard" element={authorized('reports', <Dashboard />)} />
           <Route path="/reports" element={authorized('reports', <Dashboard reports />)} />
           <Route path="/sales" element={authorized('sales', <Sales />)} />
+          <Route path="/customer-requests" element={authorized('bill', <CustomerRequests />)} />
           <Route path="/sales/:id" element={authorized(billingOnly ? 'bill' : 'sales', <InvoicePage />)} />
           {['products','mobiles','categories','stock'].map(page => <Route key={page} path={'/' + page} element={authorized('inventory', <Inventory key={page} page={page} />)} />)}
+          <Route path="/spares" element={authorized('inventory', <Spares />)} />
           <Route path="/stock/receive" element={authorized('inventory', <StockIntake />)} />
           <Route path="/barcodes" element={authorized('inventory', <BarcodeLabels />)} />
           <Route path="/barcodes/device/:id" element={authorized('inventory', <BarcodeLabels />)} />
@@ -148,13 +156,13 @@ function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
     </Modal>}
     {notify && <Modal title="Notifications" close={() => setNotify(false)}>
       {low.isLoading ? <Loading /> : low.error ? <ErrorLine text={low.error.message} /> : low.data?.length
-        ? low.data.map(product => <div className="list-row" key={product.id}><strong>{product.name}</strong><span>{product.stock} remaining</span></div>)
+        ? low.data.map(product => <div className="list-row" key={product.id}><strong><NoTranslate>{product.name}</NoTranslate></strong><span>{product.stock} remaining</span></div>)
         : <Empty title="No notifications" />}
     </Modal>}
-    {profile && <Modal title="Staff profile" close={() => setProfile(false)}><p><strong>{staff.name}</strong> · {displayRole(staff.role)}</p>
+    {profile && <Modal title="Staff profile" close={() => setProfile(false)}><p><strong><NoTranslate>{staff.name}</NoTranslate></strong> · {displayRole(staff.role)}</p>
       <ErrorLine text={shellError} /><Button className="quiet" onClick={() => void signOut()}><LogOut size={16} /> Sign out</Button>
     </Modal>}
-  </Workspace.Provider>
+  </Workspace.Provider></Localized>
 }
 
 function Protected({ session }: { session: Session }) {

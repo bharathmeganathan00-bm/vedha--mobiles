@@ -7,6 +7,7 @@ import { browserId, can, formatCoverageDate, formatDate, money, paise, paymentMe
 import { Button, Empty, ErrorLine, Field, Loading, Modal, PageHeading, Status } from '../ui'
 import { DataTable } from '../Table'
 import { useWorkspace } from '../workspace'
+import { Localized, NoTranslate } from '../locale'
 
 type Person = Required<Customer> & { email: string; notes: string }
 type Purchase = { id: string; supplier_id: string; product_id: string; reference: string; purchased_on: string; qty: number; total: number; paid: number }
@@ -72,7 +73,7 @@ export default function Business({ page }: { page: Page }) {
   const matches = (...values: (string | undefined)[]) => values.join(' ').toLowerCase().includes(search.trim().toLowerCase())
   const personName = (id: string) => people.data?.find(person => person.id === id)?.name ?? '—'
   const productName = (id: string) => products.data?.find(product => product.id === id)?.name ?? '—'
-  const productSelect = <Field label="Product"><select name="product_id" required><option value="">Select product</option>{products.data?.filter(product => product.active && product.kind === 'quantity').map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></Field>
+  const productSelect = <Field label="Product"><select name="product_id" required><option value="">Select product</option>{products.data?.filter(product => product.active && product.kind === 'quantity').map(product => <option key={product.id} value={product.id}><NoTranslate>{product.name}</NoTranslate></option>)}</select></Field>
 
   function open(next: Action, item: RecordType | null = null) { setError(''); setRecord(item); setAction(next); request.current = browserId() }
 
@@ -126,9 +127,9 @@ export default function Business({ page }: { page: Page }) {
 
   const paymentField = <Field label="Payment method"><select name="method">{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></Field>
   const personField = <Field label={page === 'purchases' ? 'Supplier' : 'Customer'}><select name="person" defaultValue={repair?.customer_id ?? ''} required>
-    <option value="">Select</option>{people.data?.map(person => <option key={person.id} value={person.id}>{person.name} {person.phone && '· ' + person.phone}</option>)}</select></Field>
+    <option value="">Select</option>{people.data?.map(person => <option key={person.id} value={person.id}><NoTranslate>{person.name} {person.phone && '· ' + person.phone}</NoTranslate></option>)}</select></Field>
 
-  return <>
+  return <Localized><>
     <PageHeading title={title[0]} description={title[1]} actions={title[2] && <Button className="primary" onClick={() => open(page === 'cash' ? 'register' : 'record')}><Plus size={16} />{active ? 'Close register' : title[2]}</Button>} />
     {!action && <ErrorLine text={error || issue?.message} />}
     <div className="panel filter-bar"><div className="input-icon"><Search size={16} /><input value={search} placeholder={'Search ' + title[0].toLowerCase() + '…'} aria-label={'Search ' + title[0]} onChange={event => setSearch(event.target.value)} /></div></div>
@@ -185,9 +186,9 @@ export default function Business({ page }: { page: Page }) {
       ]} />}
     </>}
     {action === 'job' && repair && <Modal title="Repair job card" close={() => setAction(null)}>
-      <article className="job-slip panel form-panel"><img className="document-logo" src={logo} alt="" /><h2>{shop.name}</h2>
+      <article className="job-slip panel form-panel"><img className="document-logo" src={logo} alt="" /><h2><NoTranslate>{shop.name}</NoTranslate></h2>
         <p>Job {repair.id.slice(0,8).toUpperCase()} · {formatDate(repair.created_at)}</p>
-        <p><strong>{personName(repair.customer_id)}</strong></p><p>{repair.device} {repair.imei}</p><p>{repair.issue}</p><p>{repair.work_notes}</p>
+        <p><strong><NoTranslate>{personName(repair.customer_id)}</NoTranslate></strong></p><p><NoTranslate>{repair.device} {repair.imei}</NoTranslate></p><p><NoTranslate>{repair.issue}</NoTranslate></p><p><NoTranslate>{repair.work_notes}</NoTranslate></p>
         <p>Estimate {money(repair.estimate)}</p><p>Repair status {label(repair.status)}</p>
       </article><Button className="primary" onClick={() => window.print()}><Printer size={16} /> Print job card</Button>
     </Modal>}
@@ -197,7 +198,7 @@ export default function Business({ page }: { page: Page }) {
         {action === 'repair-bill' && <><p className="muted">The invoice includes labour and recorded parts with inclusive GST.</p>{paymentField}<Field label="Amount collected (₹)"><input name="paid" defaultValue="0" inputMode="decimal" required /></Field></>}
         {action === 'part' && <>{productSelect}<Field label="Quantity used"><input name="qty" type="number" min="1" defaultValue="1" required /></Field></>}
         {action === 'claim' && (claim ? <>
-          <p>{claim.issue}</p><Field label="Claim status"><select name="status" defaultValue={claim.status}>{claimStatuses.map(status => <option value={status} key={status}>{label(status)}</option>)}</select></Field>
+          <p><NoTranslate>{claim.issue}</NoTranslate></p><Field label="Claim status"><select name="status" defaultValue={claim.status}>{claimStatuses.map(status => <option value={status} key={status}>{label(status)}</option>)}</select></Field>
           <Field label="Resolution"><textarea name="resolution" defaultValue={claim.resolution} /></Field>
         </> : <Field label="Reported issue"><textarea name="issue" required /></Field>)}
         {action === 'register' && <Field label={active ? 'Actual cash counted (₹)' : 'Opening cash (₹)'}><input name="amount" inputMode="decimal" defaultValue="0" required /></Field>}
@@ -226,7 +227,7 @@ export default function Business({ page }: { page: Page }) {
               <option value="">Unassigned</option>
               {repair?.technician_id && !assignees.some(member => member.user_id === repair.technician_id) &&
                 <option value={repair.technician_id}>Current assignee</option>}
-              {assignees.map(member => <option value={member.user_id} key={member.user_id}>{member.name}{member.deleted_at ? ' (deleted)' : !member.active && ' (inactive)'}</option>)}
+              {assignees.map(member => <option value={member.user_id} key={member.user_id}><NoTranslate>{member.name}</NoTranslate>{member.deleted_at ? ' (deleted)' : !member.active && ' (inactive)'}</option>)}
             </select></Field>
             {repair && <Field label="Status"><select name="status" defaultValue={repair.status}>{repairStatuses.map(status => <option value={status} key={status}>{label(status)}</option>)}</select></Field>}
             <Field label="Estimate (₹)"><input name="estimate" defaultValue={rupees(repair?.estimate ?? 0)} inputMode="decimal" required /></Field>
@@ -238,6 +239,6 @@ export default function Business({ page }: { page: Page }) {
         <Button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Confirm'}</Button>
       </form>
     </Modal>}
-  </>
+  </></Localized>
 }
 

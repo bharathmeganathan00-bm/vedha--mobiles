@@ -7,8 +7,10 @@ import { formatDate, money, taxChoices, type Invoice } from '../domain'
 import { Button, ErrorLine, Field, Loading, PageHeading, Status } from '../ui'
 import { useWorkspace } from '../workspace'
 import { DataTable } from '../Table'
+import { Localized, useLanguage } from '../locale'
 
 export default function Sales() {
+  const { t } = useLanguage()
   const { shop } = useWorkspace()
   const [search, setSearch] = useState('')
   const [mode, setMode] = useState('')
@@ -25,7 +27,7 @@ export default function Sales() {
       ].join(' ').toLowerCase().includes(search.toLowerCase().trim())
   })
 
-  return <>
+  return <Localized><>
     <PageHeading title="Sales & Invoices" description="Find past bills, collect balances and print invoices again." actions={<Link to="/" className="button primary"><ShoppingCart size={17} /> Billing counter</Link>} />
     <div className="panel row filter-bar">
       <Field label="Search invoices"><div className="input-icon"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Invoice, customer, product or IMEI" /></div></Field>
@@ -40,12 +42,12 @@ export default function Sales() {
       { label: 'Invoice', render: invoice => <><Link to={'/sales/' + invoice.id} className="text-link">{invoice.number}</Link>
         {invoice.billing_type === 'warranty' && <small>Warranty bill</small>}</>, sort: invoice => invoice.number },
       { label: 'Date', render: invoice => formatDate(invoice.issued_at), sort: invoice => invoice.issued_at },
-      { label: 'Customer', render: invoice => invoice.customer.name || 'Walk-in', sort: invoice => invoice.customer.name || '' },
+      { label: 'Customer', render: invoice => invoice.customer.name || t('Walk-in'), sort: invoice => invoice.customer.name || '' },
       { label: 'Total', render: invoice => money(invoice.total), sort: invoice => invoice.total },
       { label: 'Balance', render: invoice => money(invoice.total - invoice.paid - (invoice.sales_returns ?? []).reduce((sum, line) => sum + line.amount - line.refunded,0)) },
       { label: 'Status', render: invoice => <Status value={invoice.status} /> },
       { label: 'Open', render: invoice => <Link className="button quiet icon-button" aria-label={'Open ' + invoice.number} to={'/sales/' + invoice.id}><ArrowUpRight size={16} /></Link> },
     ]} />}
-  </>
+  </></Localized>
 }
 

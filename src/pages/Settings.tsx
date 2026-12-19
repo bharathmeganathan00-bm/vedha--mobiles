@@ -8,8 +8,10 @@ import { browserId, displayRole, paperSizes, staffRoles, type Staff } from '../d
 import { Button, ErrorLine, Field, Loading, Modal, PageHeading, Status } from '../ui'
 import { DataTable } from '../Table'
 import { useWorkspace } from '../workspace'
+import { Localized, NoTranslate, useLanguage } from '../locale'
 
 export default function Settings({ staffPage }: { staffPage?: boolean }) {
+  const { language, setLanguage, t } = useLanguage()
   const { shop, staff, logo } = useWorkspace()
   const query = useQueryClient()
   const [error, setError] = useState('')
@@ -97,7 +99,7 @@ export default function Settings({ staffPage }: { staffPage?: boolean }) {
     finally { setBusy(false) }
   }
 
-  if (staffPage) return <>
+  if (staffPage) return <Localized><>
     <PageHeading title="Staff Management" description="Create staff accounts and manage workspace access." actions={
       <Button className="primary" disabled={busy} onClick={() => { setError(''); setNotice(''); setCreatingStaff(true) }}>
         <UserPlus size={16} /> Create staff account
@@ -118,7 +120,7 @@ export default function Settings({ staffPage }: { staffPage?: boolean }) {
         </div> },
     ]} />}
     {pendingDeletion && <Modal title="Delete user?" close={closeDeletion}>
-      <p><strong>{pendingDeletion.name}</strong> will lose access to this shop. Their invoices and repair history will be kept.</p>
+      <p><strong><NoTranslate>{pendingDeletion.name}</NoTranslate></strong> will lose access to this shop. Their invoices and repair history will be kept.</p>
       <ErrorLine text={error} />
       <div className="row">
         <Button className="quiet" autoFocus disabled={busy} onClick={closeDeletion}>Cancel</Button>
@@ -146,12 +148,20 @@ export default function Settings({ staffPage }: { staffPage?: boolean }) {
         <Button className="primary" type="submit" disabled={busy}>{creatingStaff ? (busy ? 'Creating account…' : 'Create account') : 'Save access'}</Button>
       </form>
     </Modal>}
-  </>
+  </></Localized>
 
-  return <>
+  return <Localized><>
     <PageHeading title="Settings" description="Manage shop details and invoice branding."
       actions={<Link to="/bill-preview" className="button quiet"><ReceiptText size={16} /> View original header</Link>} />
     <ErrorLine text={error} />{notice && <p className="notice" role="status">{notice}</p>}
+    <section className="panel form-panel language-panel">
+      <h2>{t('Language')}</h2>
+      <p>{t('Choose the language used across the app and invoices.')}</p>
+      <div className="row" role="group" aria-label={t('Application language')}>
+        <Button className={language === 'en' ? 'primary' : 'quiet'} aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>English</Button>
+        <Button className={language === 'hi' ? 'primary' : 'quiet'} aria-pressed={language === 'hi'} onClick={() => setLanguage('hi')}>हिन्दी</Button>
+      </div>
+    </section>
     <form className="settings-layout" onSubmit={event => void submit(event,'settings')}>
       <section className="panel form-panel form-stack">
         <h2>Shop details</h2>
@@ -175,6 +185,6 @@ export default function Settings({ staffPage }: { staffPage?: boolean }) {
           <label className="check"><input type="checkbox" name="use_paper_artwork" defaultChecked={shop.use_paper_artwork} /> Use the original paper-specific variants when available</label></>}
       </section>
     </form>
-  </>
+  </></Localized>
 }
 

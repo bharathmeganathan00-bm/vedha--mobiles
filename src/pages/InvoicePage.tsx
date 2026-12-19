@@ -7,8 +7,10 @@ import { browserId, can, formatDate, invoiceIssueFields, invoiceIssueTime, paise
 import { Button, Empty, ErrorLine, Field, Loading, Modal, PageHeading } from '../ui'
 import InvoiceDocument from '../InvoiceDocument'
 import { useWorkspace } from '../workspace'
+import { Localized, NoTranslate, useLanguage } from '../locale'
 
 export default function InvoicePage() {
+  const { t } = useLanguage()
   const { id } = useParams()
   const { shop, staff } = useWorkspace()
   const query = useQueryClient()
@@ -28,7 +30,7 @@ export default function InvoicePage() {
   })
   if (data.isLoading) return <Loading />
   const back = <Link to={manageSales ? '/sales' : '/'} className="back-link print-hide"><ArrowLeft size={16} />{manageSales ? 'Sales & Invoices' : 'Billing Counter'}</Link>
-  if (!data.data) return <>{back}<ErrorLine text={data.error?.message || 'Invoice unavailable.'} /></>
+  if (!data.data) return <Localized>{<>{back}<ErrorLine text={data.error?.message || 'Invoice unavailable.'} /></>}</Localized>
   const invoice = data.data
   const outstanding = invoice.total - invoice.paid - (invoice.sales_returns ?? []).reduce((sum, line) => sum + line.amount - line.refunded,0)
   const available = invoice.sales_invoice_items.filter(item => item.returned_qty < item.qty)
@@ -66,7 +68,7 @@ export default function InvoicePage() {
     finally { setBusy(false) }
   }
 
-  return <>
+  return <Localized><>
     {back}
     <PageHeading title={invoice.number} description={'Issued ' + formatDate(invoice.issued_at)} actions={<>
       {manageSales && outstanding > 0 && invoice.status === 'confirmed' && <Button className="quiet" onClick={() => open('collect')}><CreditCard size={16} /> Collect payment</Button>}
@@ -81,11 +83,11 @@ export default function InvoicePage() {
         <div>
           <strong>{row.reason}</strong><small>{formatDate(row.created_at)}</small>
           {row.previous.issued_at !== row.current.issued_at && <p>{formatDate(row.previous.issued_at)} → {formatDate(row.current.issued_at)}</p>}
-          {row.previous.customer.name !== row.current.customer.name && <p>{row.previous.customer.name || 'Walk-in'} → {row.current.customer.name || 'Walk-in'}</p>}
+          {row.previous.customer.name !== row.current.customer.name && <p><NoTranslate>{row.previous.customer.name || t('Walk-in')} → {row.current.customer.name || t('Walk-in')}</NoTranslate></p>}
         </div>
       </div>) : <Empty title="No recorded revisions" /> : <form onSubmit={event => void submit(event)} className="form-stack">
         {operation === 'return' && <>
-          <Field label="Item"><select name="line" required>{available.map(item => <option key={item.id} value={item.id}>{item.snapshot.name} · {item.qty - item.returned_qty} remaining</option>)}</select></Field>
+          <Field label="Item"><select name="line" required>{available.map(item => <option key={item.id} value={item.id}><NoTranslate>{item.snapshot.name}</NoTranslate> · {item.qty - item.returned_qty} remaining</option>)}</select></Field>
           <Field label="Return quantity"><input type="number" name="qty" min="1" defaultValue="1" required /></Field>
           <Field label="Reason"><input name="reason" required /></Field>
           <label className="check"><input type="checkbox" name="restock" defaultChecked /> Return to sellable stock</label>
@@ -103,6 +105,6 @@ export default function InvoicePage() {
         <Button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : operation === 'edit' ? 'Save changes' : 'Confirm'}</Button>
       </form>}
     </Modal>}
-  </>
+  </></Localized>
 }
 

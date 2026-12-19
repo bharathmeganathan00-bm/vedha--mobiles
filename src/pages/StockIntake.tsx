@@ -7,6 +7,7 @@ import Camera from '../Camera'
 import { browserId, money, paise, rupees } from '../domain'
 import { Button, ErrorLine, Field, Modal, PageHeading } from '../ui'
 import { useWorkspace } from '../workspace'
+import { Localized, NoTranslate } from '../locale'
 
 type StockTarget = { id: string | null; name: string; rate: number; stock: number }
 type StockReceipt = { requestId: string; code: string; cost: number; qty: number; target: StockTarget }
@@ -92,7 +93,7 @@ export default function StockIntake() {
     finally { setBusy(false) }
   }
 
-  return <>
+  return <Localized><>
     <Link to="/stock" className="back-link"><ArrowLeft size={16} /> Stock Management</Link>
     <PageHeading title="Receive by barcode" description="Scan a label to add incoming stock." />
     <section className="panel form-panel stock-intake">
@@ -100,7 +101,7 @@ export default function StockIntake() {
       <ErrorLine text={error} />
       {selected ? <form className="form-stack" key="receive" onSubmit={event => void receive(event)}>
         <div className="panel-title"><span className="feature-icon"><PackagePlus size={20} /></span><div>
-          <h2>{selected.name}</h2>
+          <h2><NoTranslate>{selected.name}</NoTranslate></h2>
           <p>{money(selected.rate)} selling price · {selected.id ? selected.stock + ' in stock' : 'New stock item'}</p>
         </div></div>
         <div className="form-grid">
@@ -129,5 +130,5 @@ export default function StockIntake() {
     {camera && <Modal title="Scan stock barcode" close={() => setCamera(false)}>
       <Camera onRead={value => { setCamera(false); void lookup(value) }} />
     </Modal>}
-  </>
+  </></Localized>
 }

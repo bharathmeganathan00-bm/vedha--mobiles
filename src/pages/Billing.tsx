@@ -15,16 +15,20 @@ import { Button, Empty, ErrorLine, Field, Loading, Modal, PageHeading } from '..
 import Camera from '../Camera'
 import { useWorkspace } from '../workspace'
 import { CounterWarrantyClaims, WarrantyItemForm } from './CounterWarranty'
+import { Localized, NoTranslate } from '../locale'
 
 type SalePayload = {
   customer: Customer; mode: TaxMode; interstate: boolean; paper: Paper; payments: Payment[]
   billing_type?: BillingType
-  lines: { productId: string; mobileId?: string; qty: number; rate?: number; discount: number; warranty?: WarrantyDetails }[]
+  lines: ({ productId: string; mobileId?: string; qty: number; rate?: number; discount: number; warranty?: WarrantyDetails }
+    | { sparePartId: string; qty: number; rate?: number; discount: number })[]
 }
 type Draft = { lines: CartItem[]; customer: Customer; paper: Paper; interstate: boolean; billingType?: BillingType; pending?: { id: string; payload: SalePayload } }
 type Held = { id: string; saved: string; draft: Draft }
+type SparePart = { id: string; name: string; part_number: string; compatible_models: string[]; details: string; category_id: string | null; quantity: number; rate: number; gst_bps: number }
+type SpareCategory = { id: string; name: string }
 const blank = (paper: Paper): Draft => ({ lines: [], customer: walkIn, paper, interstate: false })
-const lineKey = (line: CartItem) => line.lineId ?? line.mobileId ?? line.productId
+const lineKey = (line: CartItem) => line.lineId ?? line.mobileId ?? line.sparePartId ?? line.productId ?? ''
 const hasIdentifier = (details?: WarrantyDetails | null) => !!(details?.imei1 || details?.imei2 || details?.serial)
 
 function restore<T>(key: string, fallback: T): T {
@@ -69,6 +73,8 @@ export default function Billing() {
   const warrantyBill = billingType === 'warranty'
   const pricing = totals(draft.lines, payment ?? 'inclusive')
   const catalog = useQuery({ queryKey: ['products', shop.id], queryFn: () => allRows<Product>('products', shop.id, '*', 'name') })
+  const spareCatalog = useQuery({ queryKey: ['spares', shop.id], queryFn: () => allRows<SparePart>('spare_parts', shop.id, '*', 'name') })
+  const spareCategories = useQuery({ queryKey: ['spare-categories', shop.id], queryFn: () => allRows<SpareCategory>('spare_part_categories', shop.id, '*', 'name') })
   const categories = useQuery({ queryKey: ['categories', shop.id], queryFn: () => allRows<Category>('categories', shop.id, '*', 'name') })
   const customers = useQuery({
     queryKey: ['customers',shop.id,customerTerm],
@@ -88,6 +94,9 @@ export default function Billing() {
   })
   const products = (catalog.data ?? []).filter(product => product.active && (!category || product.category_id === category)
     && [product.name, product.brand, product.model, product.sku].join(' ').toLowerCase().includes(term.toLowerCase().trim()))
+  const spareParts = (spareCatalog.data ?? []).filter(spare =>
+    [spare.name, spare.part_number, spare.details, spareCategories.data?.find(category => category.id === spare.category_id)?.name ?? '',
+      ...spare.compatible_models].join(' ').toLowerCase().includes(term.toLowerCase().trim()))
   const phoneCategoryId = categories.data?.find(entry => isPhoneCategory(entry.name))?.id
   const isPhoneProduct = (product: Product) => product.kind !== 'service' && product.category_id === phoneCategoryId
 
@@ -106,6 +115,7 @@ export default function Billing() {
   }, [claimOpen, deviceModel, dialog, editLine, editWarranty, frozen, labelChoice, payment])
 
   const cartQuantity = (productId: string) => draft.lines.reduce((sum, line) => sum + (line.productId === productId ? line.qty : 0),0)
+  const spareCartQuantity = (sparePartId: string) => draft.lines.reduce((sum, line) => sum + (line.sparePartId === sparePartId ? line.qty : 0),0)
 
   function cartName(line: CartItem) {
     if (line.categoryName) return line.categoryName
@@ -143,6 +153,26 @@ export default function Billing() {
     setDeviceModel(null)
     const name = categoryName ?? cartName(existing ?? next)
     setMessage(name + ' added.')
+    scanner.current?.focus()
+  }
+
+  function addSpare(spare: SparePart) {
+    if (frozen) return
+    setError('')
+    if (spareCartQuantity(spare.id) >= spare.quantity) { setError('Available spare stock is already in the cart.'); return }
+    const next: CartItem = {
+      sparePartId: spare.id,
+      snapshot: {
+        name: spare.name, sku: spare.part_number, brand: '', model: '', hsn: '', warranty_days: 0,
+        spare_category: spareCategories.data?.find(category => category.id === spare.category_id)?.name,
+      },
+      stock: spare.quantity, kind: 'quantity', qty: 1, rate: spare.rate, gst_bps: spare.gst_bps, discount: 0,
+    }
+    const existing = draft.lines.find(line => line.sparePartId === spare.id)
+    setDraft(current => ({ ...current, lines: existing
+      ? current.lines.map(line => line.sparePartId === spare.id ? { ...line, qty: line.qty + 1 } : line)
+      : [...current.lines, next] }))
+    setMessage(spare.name + ' added.')
     scanner.current?.focus()
   }
 
@@ -209,7 +239,8 @@ export default function Billing() {
   }
 
   function canIncrease(line: CartItem) {
-    return !line.mobileId && !hasIdentifier(line.warranty) && (line.kind === 'service' || cartQuantity(line.productId) < line.stock)
+    const quantity = line.sparePartId ? spareCartQuantity(line.sparePartId) : line.productId ? cartQuantity(line.productId) : 0
+    return !line.mobileId && !hasIdentifier(line.warranty) && (line.kind === 'service' || quantity < line.stock)
   }
 
   function saveWarranty(details: WarrantyDetails | null) {
@@ -267,9 +298,12 @@ export default function Billing() {
           id: browserId(), payload: {
             customer: draft.customer, paper: draft.paper, mode: payment, interstate: payment !== 'none' && draft.interstate, payments, billing_type: billingType,
             lines: draft.lines.map(line => {
-              const { productId, mobileId, qty, rate, discount, fromCategoryLabel } = line
+              const { productId, sparePartId, mobileId, qty, rate, discount, fromCategoryLabel } = line
               const warranty = warrantyBill ? lineWarranty(line) : null
-              return { productId, mobileId, qty, discount, ...((editable || fromCategoryLabel) && { rate }), ...(warranty && { warranty }) }
+              const details = { mobileId, qty, discount, ...((editable || fromCategoryLabel) && { rate }), ...(warranty && { warranty }) }
+              if (sparePartId) return { ...details, sparePartId }
+              if (productId) return { ...details, productId }
+              throw new Error('A bill item is missing its inventory reference.')
             }),
           },
         }
@@ -288,6 +322,7 @@ export default function Billing() {
       localStorage.removeItem(draftKey)
       setPayment(null)
       await query.invalidateQueries({ queryKey: ['products', shop.id] })
+      await query.invalidateQueries({ queryKey: ['spares', shop.id] })
       void query.invalidateQueries({ queryKey: ['available-phones', shop.id] })
       void query.invalidateQueries({ queryKey: ['invoices', shop.id] })
       void query.invalidateQueries({ queryKey: ['warranties', shop.id] })
@@ -311,7 +346,7 @@ export default function Billing() {
   let change = 0
   try { if (method === 'Cash' && tender) change = Math.max(0, paise(tender) - paise(amount)) } catch { /* While editing a money field. */ }
 
-  return <>
+  return <Localized><>
     <PageHeading title="Billing Counter" description="Scan items, build a cart and issue a bill."
       actions={<>
         {can(staff.role, 'sales') && <Link className="button quiet" to="/sales"><Clock3 size={16} /> Recent invoices</Link>}
@@ -346,7 +381,7 @@ export default function Billing() {
               <option value="">All categories</option>
               {categories.data?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
-            <div className="input-icon"><Search size={16} /><input ref={search} aria-label="Search products" placeholder="Search products…" value={term} onChange={event => setTerm(event.target.value)} /><kbd>F2</kbd></div>
+            <div className="input-icon"><Search size={16} /><input ref={search} aria-label="Search products and spare parts" placeholder="Search products and spare parts…" value={term} onChange={event => setTerm(event.target.value)} /><kbd>F2</kbd></div>
           </div>
         </div>
         {catalog.isLoading ? <Loading /> : catalog.error ? <ErrorLine text={catalog.error.message} /> : products.length ? <div className="product-grid">
@@ -355,21 +390,34 @@ export default function Billing() {
               <span className="feature-icon">{product.kind === 'serialized' || isPhoneProduct(product) ? <Smartphone size={20} /> : <Package size={20} />}</span>
               <small>{product.kind === 'service' ? 'Service' : product.stock + ' in stock'}</small>
             </span>
-            <span className="product-card-detail"><strong>{product.name}</strong><small className="product-sku">{product.sku}</small></span>
+            <span className="product-card-detail"><strong><NoTranslate>{product.name}</NoTranslate></strong><small className="product-sku"><NoTranslate>{product.sku}</NoTranslate></small></span>
             <span className="product-card-bottom"><strong>{money(product.rate)}</strong><Plus size={17} /></span>
           </button>)}
         </div> : <div className="panel"><Empty title={term || category ? 'No matching products' : 'Your catalog is empty'} message={term || category ? 'Try another search or category.' : 'Add products in Inventory to start billing.'} /></div>}
+        <div className="catalog-heading">
+          <div><h2>Spare parts</h2><p>{spareParts.length} {spareParts.length === 1 ? 'spare' : 'spares'}</p></div>
+        </div>
+        {spareCatalog.isLoading ? <Loading /> : spareCatalog.error ? <ErrorLine text={spareCatalog.error.message} /> : spareParts.length ? <div className="product-grid">
+          {spareParts.map(spare => <button type="button" className="product-card" key={spare.id} disabled={frozen || spare.quantity === 0 || spare.rate <= 0} onClick={() => addSpare(spare)}>
+            <span className="product-card-top"><span className="feature-icon"><Package size={20} /></span><small>{spare.rate <= 0 ? 'Set price in inventory' : spare.quantity + ' in stock'}</small></span>
+            <span className="product-card-detail"><strong><NoTranslate>{spare.name}</NoTranslate></strong><small className="product-sku">
+              <NoTranslate>{[spareCategories.data?.find(category => category.id === spare.category_id)?.name, spare.part_number, spare.compatible_models.join(', ')].filter(Boolean).join(' · ')}</NoTranslate>
+            </small></span>
+            <span className="product-card-bottom"><strong>{money(spare.rate)}</strong><Plus size={17} /></span>
+          </button>)}
+        </div> : <div className="panel"><Empty title="No spare parts found" message="Add spare parts in Spare Parts inventory to bill them here." /></div>}
       </section>
       <section className="panel bill-panel">
         <div className="panel-title bill-heading"><span className="feature-icon"><ShoppingCart size={20} /></span><div><h2>Current bill</h2><p>{draft.lines.reduce((sum, line) => sum + line.qty, 0)} items</p></div>
           <Button className="icon-button" aria-label="Clear cart" disabled={frozen || !draft.lines.length} onClick={() => setDialog('clear')}><Trash2 size={17} /></Button></div>
-        <button className="customer-tile" disabled={frozen} onClick={() => { setCustomerCreate(false); setDialog('customer') }}><UserRound size={17} /><span><small>Customer</small><strong>{draft.customer.name || 'Walk-in customer'}</strong></span><ChevronRight size={17} /></button>
+        <button className="customer-tile" disabled={frozen} onClick={() => { setCustomerCreate(false); setDialog('customer') }}><UserRound size={17} /><span><small>Customer</small><strong>{draft.customer.name ? <NoTranslate>{draft.customer.name}</NoTranslate> : 'Walk-in customer'}</strong></span><ChevronRight size={17} /></button>
         <div className="cart-lines">
           {draft.lines.length ? draft.lines.map(line => {
             const coverage = warrantyBill ? lineWarranty(line) : null
             return <div className="cart-row" key={lineKey(line)}>
-            <div><button className="cart-name" disabled={!editable || frozen} onClick={() => setEditLine(line)}>{cartName(line)}</button>
-              <small>{line.snapshot.imei1 || line.snapshot.serial || money(line.rate) + ' each'}{line.discount > 0 && ' · −' + money(line.discount)}</small>
+            <div><button className="cart-name" disabled={!editable || frozen} onClick={() => setEditLine(line)}><NoTranslate>{cartName(line)}</NoTranslate></button>
+              <small>{line.snapshot.imei1 || line.snapshot.serial || money(line.rate) + ' each'}
+                {line.snapshot.spare_category && ' · ' + line.snapshot.spare_category}{line.discount > 0 && ' · −' + money(line.discount)}</small>
               {warrantyBill && <div className="cart-warranty">
                 {coverage && <small>{formatCoverageDate(coverage.starts_on)} to {formatCoverageDate(coverage.expires_on)}</small>}
                 <Button className="text-button" disabled={frozen} onClick={() => setEditWarranty(line)}>{coverage ? 'Edit warranty' : 'Add warranty'}</Button>
@@ -393,7 +441,7 @@ export default function Billing() {
       {labelChoice.products.map(product => <Button className="quiet record-option" key={product.id} onClick={() => {
         setLabelChoice(null)
         add(product, { categoryName: labelChoice.category.name, fromCategoryLabel: true })
-      }}>{product.name} · {product.sku}</Button>)}
+      }}><NoTranslate>{product.name} · {product.sku}</NoTranslate></Button>)}
     </Modal>}
     {deviceModel && <Modal title={'Select ' + deviceModel.name} close={() => setDeviceModel(null)}>
       {mobiles.isLoading ? <Loading /> : mobiles.error ? <ErrorLine text={mobiles.error.message} /> : mobiles.data?.length ? mobiles.data.map(unit =>
@@ -407,7 +455,7 @@ export default function Billing() {
     {claimOpen && <CounterWarrantyClaims close={() => setClaimOpen(false)} />}
     {dialog === 'clear' && <Modal title="Clear current bill?" close={() => setDialog(null)}><p>The cart and customer selection will be cleared.</p><Button className="danger" onClick={() => { setDraft(blank(shop.paper)); setDialog(null) }}>Clear bill</Button></Modal>}
     {dialog === 'hold' && <Modal title="Held bills" close={() => setDialog(null)}>
-      {held.length ? held.map(entry => <div className="list-row" key={entry.id}><div><strong>{entry.draft.customer.name || 'Walk-in'}</strong><small>{entry.draft.lines.length} lines · {money(totals(entry.draft.lines,'inclusive').total)}</small></div>
+      {held.length ? held.map(entry => <div className="list-row" key={entry.id}><div><strong>{entry.draft.customer.name ? <NoTranslate>{entry.draft.customer.name}</NoTranslate> : 'Walk-in'}</strong><small>{entry.draft.lines.length} lines · {money(totals(entry.draft.lines,'inclusive').total)}</small></div>
         <Button className="quiet" disabled={!!draft.lines.length || frozen} onClick={() => { setDraft(entry.draft); setHeld(current => current.filter(item => item.id !== entry.id)); setDialog(null) }}>Resume</Button></div>)
         : <Empty title="No held bills" />}
       {!!draft.lines.length && <p className="muted">Hold the current bill before resuming another.</p>}
@@ -423,7 +471,7 @@ export default function Billing() {
         <Button className="quiet record-option" onClick={() => { setDraft({ ...draft, customer: walkIn }); setDialog(null) }}>Walk-in customer</Button>
         {customers.isLoading && <Loading />}
         <ErrorLine text={customers.error?.message} />
-        {customers.data?.map(person => <Button className="quiet record-option" key={person.id} onClick={() => { setDraft({ ...draft, customer: person }); setDialog(null) }}>{person.name} {person.phone && '· ' + person.phone}</Button>)}
+        {customers.data?.map(person => <Button className="quiet record-option" key={person.id} onClick={() => { setDraft({ ...draft, customer: person }); setDialog(null) }}><NoTranslate>{person.name} {person.phone && '· ' + person.phone}</NoTranslate></Button>)}
       </>}
     </Modal>}
     {editLine && <Modal title={'Edit ' + cartName(editLine)} close={() => setEditLine(null)}>
@@ -450,6 +498,6 @@ export default function Billing() {
         <Button type="submit" className="primary" disabled={busy}>{busy ? 'Confirming…' : frozen ? 'Retry confirmation' : 'Complete bill'}<ArrowRight size={16} /></Button>
       </form>
     </Modal>}
-  </>
+  </></Localized>
 }
 

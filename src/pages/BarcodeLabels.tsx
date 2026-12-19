@@ -8,6 +8,7 @@ import { categoryLabelCode, readCategoryLabel, resolveLabelCategory } from '../c
 import { isPhoneCategory, money, paise, type Category, type ItemCode, type Product } from '../domain'
 import { Button, Empty, ErrorLine, Field, Loading, PageHeading } from '../ui'
 import { useWorkspace } from '../workspace'
+import { Localized, NoTranslate } from '../locale'
 
 const sizes = [[25,15],[30,15],[40,20],[50,25],[50,30]]
 type Label = { code: string; name: string; price: number }
@@ -27,7 +28,7 @@ function LabelPreview({ label, width, height, copies, logo, showLogo, receiveSto
     setSource(canvas.current.toDataURL('image/png'))
   }, [code])
 
-  return <>
+  return <Localized><>
     <canvas ref={canvas} hidden />
     <style media="print">{'@page { size: ' + width + 'mm ' + height + 'mm; margin: 0; }'}</style>
     <div className="row label-tools">
@@ -37,13 +38,13 @@ function LabelPreview({ label, width, height, copies, logo, showLogo, receiveSto
     </div>
     <div className="label-sheet">
       {Array.from({ length: copies }, (_, index) => <div key={index} className="barcode-label" style={{ width: width + 'mm', height: height + 'mm' }}>
-        <div>{showLogo && <img className="barcode-logo" src={logo} alt="" />}<strong title={name}>{name}</strong></div>
+        <div>{showLogo && <img className="barcode-logo" src={logo} alt="" />}<NoTranslate><strong title={name}>{name}</strong></NoTranslate></div>
         <strong className="barcode-price">{money(price)}</strong>
         {source && <img className="barcode-image" src={source} alt={'Barcode ' + code} />}
         <small>{code}</small>
       </div>)}
     </div>
-  </>
+  </></Localized>
 }
 
 export default function BarcodeLabels() {
@@ -73,9 +74,9 @@ export default function BarcodeLabels() {
   if (deviceId) {
     const barcode = device.data?.item_codes.find(code => code.kind === 'barcode')?.code
     if (device.isLoading) return <Loading />
-    if (device.error) return <><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><ErrorLine text={device.error.message} /></>
-    if (!device.data) return <><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><Empty title="Device unavailable" /></>
-    return <>
+    if (device.error) return <Localized><><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><ErrorLine text={device.error.message} /></></Localized>
+    if (!device.data) return <Localized><><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><Empty title="Device unavailable" /></></Localized>
+    return <Localized><>
       <PageHeading title="Device barcode" description={'Print a unique scan label for ' + device.data.products.name + '.'} />
       {barcode
         ? <section className="panel form-panel label-preview" aria-label="Device barcode preview">
@@ -83,7 +84,7 @@ export default function BarcodeLabels() {
             width={50} height={30} copies={1} logo={logo} showLogo={false} receiveStock={false} />
         </section>
         : <ErrorLine text="This device has no barcode yet. Apply the device barcode migration and reload the page." />}
-    </>
+    </></Localized>
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
@@ -113,7 +114,7 @@ export default function BarcodeLabels() {
     finally { setBusy(false) }
   }
 
-  return <>
+  return <Localized><>
     <PageHeading title="Barcode Labels" description="Choose a category and enter a selling price to print a label." />
     <div className="settings-layout">
       <section className="panel form-panel form-stack label-settings">
@@ -123,7 +124,7 @@ export default function BarcodeLabels() {
             <select id="label-category" required value={categoryId} disabled={busy || categories.isLoading}
               onChange={event => { setCategoryId(event.target.value); setLabel(null); setError('') }}>
               <option value="">{categories.isLoading ? 'Loading categories…' : 'Select category'}</option>
-              {labelCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+              {labelCategories.map(category => <option key={category.id} value={category.id}><NoTranslate>{category.name}</NoTranslate></option>)}
             </select>
           </div>
           <div className="field">
@@ -163,5 +164,5 @@ export default function BarcodeLabels() {
           : <Empty title="Label preview" message="Generate a label to preview and print it." />}
       </section>
     </div>
-  </>
+  </></Localized>
 }

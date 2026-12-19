@@ -3,11 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Barcode, Boxes, Download, Plus, ScanLine, Search } from 'lucide-react'
 import { allRows, db, errorText, result, rpc } from '../api'
-import { formatDate, isPhoneCategory, money, paise, rupees, type Category, type ItemCode, type Mobile, type Product } from '../domain'
+import { formatDate, isPhoneCategory, money, paise, rupees, validImei, type Category, type ItemCode, type Mobile, type Product } from '../domain'
 import { exportRows } from '../export'
 import { useWorkspace } from '../workspace'
 import { Button, ErrorLine, Field, Loading, Modal, PageHeading, Status } from '../ui'
 import { DataTable } from '../Table'
+import { Localized, NoTranslate } from '../locale'
 
 type Unit = Mobile & { item_codes: ItemCode[] }
 type Stock = { id: string; product_id: string; kind: string; previous: number; quantity: number; updated: number; reason: string; created_at: string }
@@ -55,8 +56,12 @@ export default function Inventory({ page }: { page: string }) {
     const cents = (key: string) => paise(read(key))
     try {
       if (action === 'mobile') {
-        const identifiers = [read('imei1'),read('imei2'),read('serial')].filter(Boolean).map(value => value.toUpperCase())
+        const imeis = [read('imei1'),read('imei2')].filter(Boolean)
+        const identifiers = [...imeis,read('serial')].filter(Boolean).map(value => value.toUpperCase())
         if (!identifiers.length) throw new Error('Enter an IMEI or serial number.')
+        if (imeis.some(imei => !validImei(imei))) {
+          throw new Error('Each IMEI must contain exactly 15 digits. Enter a serial number if the device has no IMEI.')
+        }
         if (new Set(identifiers).size !== identifiers.length) {
           throw new Error('IMEI 1, IMEI 2, and serial number must all be different.')
         }
@@ -93,18 +98,20 @@ export default function Inventory({ page }: { page: string }) {
     finally { setBusy(false) }
   }
 
-  async function exportProducts() {
+  async function exportProducts(kind: 'csv' | 'xlsx') {
     try {
-      await exportRows('xlsx','Vedha Products',['SKU','Name','Type','Brand','Model','Price (INR)','GST (%)','Stock'],
+      await exportRows(kind,'Vedha Products',['SKU','Name','Type','Brand','Model','Price (INR)','GST (%)','Stock'],
         filtered.map(item => [item.sku,item.name,item.kind,item.brand,item.model,Number(rupees(item.rate)),item.gst_bps / 100,item.stock]))
     } catch (issue) { setError(errorText(issue)) }
   }
 
   const queryError = products.error || categories.error || mobiles.error || movement.error
 
-  return <>
+  return <Localized><>
     <PageHeading title={title} description={description} actions={{
-      products: <>{receiveLink}<Button className="quiet" onClick={() => void exportProducts()}><Download size={16} /> Export</Button><Button className="primary" onClick={() => open('product')}><Plus size={17} /> Add product</Button></>,
+      products: <>{receiveLink}<Button className="quiet" disabled={!filtered.length} onClick={() => void exportProducts('csv')}><Download size={15} /> Export CSV</Button>
+        <Button className="quiet" disabled={!filtered.length} onClick={() => void exportProducts('xlsx')}><Download size={15} /> Export Excel</Button>
+        <Button className="primary" onClick={() => open('product')}><Plus size={17} /> Add product</Button></>,
       categories: <Button className="primary" onClick={() => open('category')}><Plus size={17} /> Add category</Button>,
       mobiles: <Button className="primary" onClick={() => open('mobile')}><ScanLine size={17} /> Register device</Button>,
       stock: <>{receiveLink}<Button className="primary" onClick={() => open('stock')}><Boxes size={17} /> Adjust stock</Button></>,
@@ -112,7 +119,7 @@ export default function Inventory({ page }: { page: string }) {
     {!action && <ErrorLine text={error || queryError?.message} />}
     <div className="panel filter-bar"><div className="input-icon"><Search size={16} /><input aria-label={'Search ' + title} placeholder={'Search ' + title.toLowerCase() + '…'} value={search} onChange={event => setSearch(event.target.value)} /></div></div>
     {products.isLoading || categories.isLoading || mobiles.isLoading || movement.isLoading ? <Loading /> : <>
-      {page === 'products' && <DataTable rows={filtered} columns={[
+      {page === 'products' && <DataTable rows={filtered} exportable={false} columns={[
         { label: 'Product', render: item => <><strong>{item.name}</strong><small>{item.sku}</small></>, sort: item => item.name },
         { label: 'Category', render: item => categories.data?.find(entry => entry.id === item.category_id)?.name ?? '—' },
         { label: 'Type', render: item => <Status value={item.kind} /> },
@@ -152,7 +159,7 @@ export default function Inventory({ page }: { page: string }) {
           <div className="form-grid">
             <Field label="Product name"><input name="name" required defaultValue={product?.name} /></Field><Field label="SKU"><input name="sku" required defaultValue={product?.sku} /></Field>
             <Field label="Type"><select name="kind" defaultValue={product?.kind ?? 'quantity'} disabled={!!product}><option value="quantity">Quantity product</option><option value="serialized">Serialized device</option><option value="service">Service</option></select></Field>
-            <Field label="Category"><select name="category_id" defaultValue={product?.category_id ?? ''}><option value="">Uncategorized</option>{categories.data?.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
+            <Field label="Category"><select name="category_id" defaultValue={product?.category_id ?? ''}><option value="">Uncategorized</option>{categories.data?.map(category => <option key={category.id} value={category.id}><NoTranslate>{category.name}</NoTranslate></option>)}</select></Field>
             <Field label="Brand"><input name="brand" defaultValue={product?.brand} /></Field><Field label="Model"><input name="model" defaultValue={product?.model} /></Field>
             <Field label="Selling price (₹)"><input name="rate" inputMode="decimal" required defaultValue={product ? rupees(product.rate) : ''} /></Field>
             <Field label="GST (%)"><input name="gst" inputMode="decimal" required defaultValue={product ? rupees(product.gst_bps) : '18'} /></Field>
@@ -172,9 +179,9 @@ export default function Inventory({ page }: { page: string }) {
             ? products.isLoading || categories.isLoading
               ? <option disabled>Loading device models…</option>
               : deviceModels.length
-                ? deviceModels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)
+                ? deviceModels.map(item => <option key={item.id} value={item.id}><NoTranslate>{item.name}</NoTranslate></option>)
                 : <option value="__none" disabled>No active products in Mobile Phones category</option>
-            : items.filter(item => item.active && item.kind === 'quantity').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            : items.filter(item => item.active && item.kind === 'quantity').map(item => <option key={item.id} value={item.id}><NoTranslate>{item.name}</NoTranslate></option>)}
         </select></Field>}
         {action === 'mobile' && !products.isLoading && !categories.isLoading && !products.error && !categories.error && deviceModels.length === 0 &&
           <p className="notice">No active products were found in the Mobile Phones category. Add or activate a product in Products and assign it to Mobile Phones.</p>}
@@ -188,6 +195,6 @@ export default function Inventory({ page }: { page: string }) {
         <Button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
       </form>
     </Modal>}
-  </>
+  </></Localized>
 }
 

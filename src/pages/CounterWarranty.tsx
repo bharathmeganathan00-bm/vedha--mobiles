@@ -4,6 +4,7 @@ import { errorText, rpc } from '../api'
 import { browserId, formatCoverageDate, lineWarranty, normalizeWarrantyIdentifiers, shopDate, warrantyStatus, type CartItem, type WarrantyDetails } from '../domain'
 import { Button, Empty, ErrorLine, Field, Modal, Status } from '../ui'
 import { useWorkspace } from '../workspace'
+import { NoTranslate } from '../locale'
 
 export function WarrantyItemForm({ line, close, save }: {
   line: CartItem; close: () => void; save: (details: WarrantyDetails | null) => void
@@ -102,7 +103,7 @@ export function CounterWarrantyClaims({ close }: { close: () => void }) {
     <ErrorLine text={error} />
     {created ? <p role="status" className="notice">Claim opened. Reference {created.slice(0,8).toUpperCase()}.</p> : selected ?
       <form className="form-stack" onSubmit={event => void openClaim(event)}>
-        <p><strong>{selected.item_name}</strong> · {selected.invoice_number}</p>
+        <p><strong><NoTranslate>{selected.item_name}</NoTranslate></strong> · <NoTranslate>{selected.invoice_number}</NoTranslate></p>
         <Field label="Reported issue"><textarea name="issue" required /></Field>
         <div className="row">
           <Button className="quiet" disabled={busy} onClick={() => { setSelected(null); setError('') }}>Back</Button>

@@ -36,21 +36,25 @@ export type Mobile = {
 export type ItemCode = { code: string; kind: string; product_id: string | null; mobile_id: string | null }
 export type ItemSnapshot = {
   name: string; sku: string; hsn: string; brand: string; model: string
+  compatible_models?: string[]; details?: string; spare_category?: string
   ram?: string; storage?: string; colour?: string; warranty_days: number
   imei1?: string; imei2?: string; serial?: string; repair_number?: string; issue?: string; work_notes?: string
   variant?: string; warranty_start?: string; warranty_end?: string
 }
 export type WarrantyPeriod = { starts_on: string; expires_on: string }
 export type WarrantyDetails = WarrantyPeriod & { model?: string; variant?: string; imei1?: string; imei2?: string; serial?: string }
-export type CartItem = {
+type CartItemDetails = {
   fromCategoryLabel?: boolean
   categoryName?: string
-  productId: string; mobileId?: string; snapshot: ItemSnapshot; stock: number; kind: Product['kind']
+  mobileId?: string; snapshot: ItemSnapshot; stock: number; kind: Product['kind']
   qty: number; rate: number; gst_bps: number; discount: number
   lineId?: string; warranty?: WarrantyDetails | null
 }
+export type CartItem = CartItemDetails & (
+  { productId: string; sparePartId?: never } | { productId?: never; sparePartId: string }
+)
 export type InvoiceItem = {
-  id: string; product_id: string; mobile_id?: string | null; snapshot: ItemSnapshot
+  id: string; product_id: string | null; spare_part_id?: string | null; mobile_id?: string | null; snapshot: ItemSnapshot
   qty: number; rate: number; gst_bps: number; discount: number; taxable: number; tax: number; total: number; returned_qty: number
 }
 export type Invoice = {
@@ -120,6 +124,10 @@ export function lineWarranty(line: CartItem): WarrantyDetails | null {
 }
 
 export const browserId = () => globalThis.crypto.randomUUID()
+
+export function validImei(value: string) {
+  return /^\d{15}$/.test(value)
+}
 
 export function itemTotals(line: Pick<CartItem, 'rate' | 'qty' | 'discount' | 'gst_bps'>, mode: TaxMode) {
   const amount = line.qty * line.rate - line.discount

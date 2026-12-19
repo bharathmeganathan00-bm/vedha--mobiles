@@ -11,7 +11,7 @@ const legacyStaff = 'fd8093b0-9570-421c-88a3-bf69667f425b'
 const outsider = 'f84ea71c-af4b-4cba-bd28-485c6ad0897f'
 const secondShop = '7135fde2-8d29-4aff-b55e-25b3c467fb91'
 const pg = new PGlite()
-type Line = { productId: string; qty: number; mobileId?: string; discount?: number; rate?: number }
+type Line = { productId?: string; sparePartId?: string; qty: number; mobileId?: string; discount?: number; rate?: number }
 
 async function access(user: string, role = 'authenticated') {
   await pg.exec('reset role')
@@ -241,6 +241,28 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
       await access(owner)
     }
   })
+
+  it('lets billing staff track customer requests only in their shop', async () => {
+    await access(cashier)
+    try {
+      const request = (await pg.query<{ id: string }>(
+        `insert into public.customer_requests(shop_id,customer_name,customer_phone,request_type,item_requested,quantity)
+         values ($1,'Test customer','555-0101','out_of_stock','Phone Pro 256 GB',1) returning id`,[shop],
+      )).rows[0].id
+      await pg.query("update public.customer_requests set status='ordered' where id=$1",[request])
+      expect((await pg.query('select customer_name,item_requested,status,created_by from public.customer_requests where id=$1',[request])).rows)
+        .toEqual([{ customer_name: 'Test customer',item_requested: 'Phone Pro 256 GB',status: 'ordered',created_by: cashier }])
+      await expect(pg.query(
+        `insert into public.customer_requests(shop_id,customer_name,customer_phone,request_type,item_requested)
+         values ($1,'Other shop customer','555-0102','new_product','New model')`,[secondShop],
+      )).rejects.toThrow('row-level security')
+      await access(outsider)
+      expect((await pg.query('select id from public.customer_requests where shop_id=$1',[shop])).rows).toEqual([])
+    } finally {
+      await access(owner)
+    }
+  })
+
   it('sells an accessory once, records payment, and retains the original brand snapshot', async () => {
     const id = await product('quantity',10)
     expect((await pg.query('select code from public.item_codes where product_id=$1',[id])).rows).toHaveLength(1)
@@ -303,6 +325,80 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     expect(await stock(id)).toBe(0)
   })
 
+  it('bills spare parts and reduces their stock once when payment is collected', async () => {
+    const original = (await pg.query<{ id: string }>(
+      "select id from public.spare_part_categories where shop_id=$1 and name='Original'",[shop],
+    )).rows[0].id
+    const spare = (await pg.query<{ id: string }>(
+      `insert into public.spare_parts(shop_id,name,quantity,rate,unit_cost,gst_bps,category_id)
+       values($1,'Test display spare',3,10000,7000,0,$2) returning id`,[shop,original],
+    )).rows[0].id
+    const customer = (await pg.query<{ id: string }>(
+      "insert into public.customers(shop_id,name) values($1,'Spare customer') returning id",[shop],
+    )).rows[0].id
+    await access(cashier)
+    await sale([{ sparePartId: spare,qty: 1 }],10000)
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 2 }])
+    await access(owner)
+
+    const unpaid = await sale([{ sparePartId: spare,qty: 1 }],0,{ customer })
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 2 }])
+    const line = (await pg.query<{ product_id: string | null; spare_part_id: string; snapshot: { name: string } }>(
+      'select product_id,spare_part_id,snapshot from public.sales_invoice_items where invoice_id=$1',[unpaid],
+    )).rows[0]
+    expect(line).toMatchObject({ product_id: null,spare_part_id: spare,snapshot: { name: 'Test display spare',spare_category: 'Original' } })
+    await pg.exec('reset role')
+    expect((await pg.query(
+      'select unit_cost from private.sale_costs where item_id=(select id from public.sales_invoice_items where invoice_id=$1)',[unpaid],
+    )).rows).toEqual([{ unit_cost: 7000 }])
+    await access(owner)
+
+    await pg.query("select public.collect_payment($1,$2,'Cash',1000,$3)",[shop,unpaid,randomUUID()])
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 1 }])
+    await pg.query("select public.collect_payment($1,$2,'Cash',1000,$3)",[shop,unpaid,randomUUID()])
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 1 }])
+
+    const secondUnpaid = await sale([{ sparePartId: spare,qty: 1 }],0,{ customer })
+    await pg.query("select public.collect_payment($1,$2,'Cash',1000,$3)",[shop,secondUnpaid,randomUUID()])
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 0 }])
+    const returnedLine = (await pg.query<{ id: string }>('select id from public.sales_invoice_items where invoice_id=$1',[unpaid])).rows[0].id
+    await pg.query("select public.return_sale_item($1,$2,$3,1,'Customer return',true,'Cash',$4)",[shop,unpaid,returnedLine,randomUUID()])
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows).toEqual([{ quantity: 1 }])
+
+    const partiallyReturned = (await pg.query<{ id: string }>(
+      `insert into public.spare_parts(shop_id,name,quantity,rate,gst_bps)
+       values($1,'Partially returned spare',2,10000,0) returning id`,[shop],
+    )).rows[0].id
+    const pending = await sale([{ sparePartId: partiallyReturned,qty: 2 }],0,{ customer })
+    const pendingLine = (await pg.query<{ id: string }>(
+      'select id from public.sales_invoice_items where invoice_id=$1',[pending],
+    )).rows[0].id
+    await pg.query("select public.return_sale_item($1,$2,$3,1,'Returned before payment',true,'Cash',$4)",[shop,pending,pendingLine,randomUUID()])
+    await pg.query("select public.collect_payment($1,$2,'Cash',1000,$3)",[shop,pending,randomUUID()])
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[partiallyReturned])).rows).toEqual([{ quantity: 1 }])
+  })
+
+  it('seeds spare categories and limits category management to the owner', async () => {
+    await access(owner)
+    expect((await pg.query('select name from public.spare_part_categories where shop_id=$1 order by name',[shop])).rows)
+      .toEqual([{ name: 'Compatible' },{ name: 'Original' }])
+
+    await access(cashier)
+    expect((await pg.query('select name from public.spare_part_categories where shop_id=$1 order by name',[shop])).rows)
+      .toEqual([{ name: 'Compatible' },{ name: 'Original' }])
+    await expect(pg.query("insert into public.spare_part_categories(shop_id,name) values($1,'Refurbished')",[shop]))
+      .rejects.toThrow('row-level security')
+
+    await access(owner)
+    const custom = (await pg.query<{ id: string }>(
+      "insert into public.spare_part_categories(shop_id,name) values($1,'Refurbished') returning id",[shop],
+    )).rows[0].id
+    await pg.query("update public.spare_part_categories set name='Aftermarket' where shop_id=$1 and id=$2",[shop,custom])
+    expect((await pg.query('select name from public.spare_part_categories where shop_id=$1 and id=$2',[shop,custom])).rows)
+      .toEqual([{ name: 'Aftermarket' }])
+    await pg.query('delete from public.spare_part_categories where shop_id=$1 and id=$2',[shop,custom])
+  })
+
   it('registers Mobile Phones-category quantity products as individual sellable devices', async () => {
     const existingCategory = (await pg.query<{ id: string }>(
       "select id from public.categories where shop_id=$1 and name='Mobile Phones'",[shop],
@@ -337,7 +433,9 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
 
   it('records both IMEIs, rejects duplicates and issues a warranty', async () => {
     const id = await product('serialized',0,1500000,365)
-    const input = { imei1: '490154203237518',imei2: '356938035643809',serial: 'TESTVM1',ram: '8 GB',storage: '128 GB',colour: 'Blue',rate: 1500000,unit_cost: 1100000 }
+    const input = { imei1: '490154203237519',imei2: '356938035643809',serial: 'TESTVM1',ram: '8 GB',storage: '128 GB',colour: 'Blue',rate: 1500000,unit_cost: 1100000 }
+    await expect(pg.query('select public.register_mobile($1,$2,$3)',[shop,id,{ ...input,imei1: '49015420323751' }]))
+      .rejects.toThrow('Enter valid 15-digit IMEIs')
     const mobile = (await pg.query<{ id: string }>('select public.register_mobile($1,$2,$3) as id',[shop,id,input])).rows[0].id
     await expect(pg.query('select public.register_mobile($1,$2,$3)',[shop,id,{ ...input,imei1: input.imei2,imei2: '',serial: '' }])).rejects.toThrow('duplicate key')
     const bill = await sale([{ productId: id,mobileId: mobile,qty: 1 }],1500000)
@@ -531,6 +629,35 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
       await expect(sale([{ productId: id,qty: 1 }],20000)).rejects.toThrow('Your role cannot')
       await access(outsider,'anon')
       await expect(pg.query('select * from public.sales_invoices')).rejects.toThrow('permission denied')
+    } finally {
+      await access(owner)
+    }
+  })
+
+  it('lets inventory roles manage spare parts and billing staff read them without managing inventory', async () => {
+    const manager = randomUUID()
+    await pg.exec('reset role')
+    await pg.query('insert into auth.users(id) values ($1)',[manager])
+    await pg.query("insert into public.staff_members(shop_id,user_id,name,role) values ($1,$2,'Spare manager','manager')",[shop,manager])
+    try {
+      await access(manager)
+      const created = (await pg.query<{ id: string }>(
+        `insert into public.spare_parts(shop_id,name,part_number,compatible_models,details,quantity)
+         values ($1,'Phone display','LCD-01',array['Phone A','Phone B'],'OLED display',4) returning id`,[shop])).rows[0].id
+      await pg.query("update public.spare_parts set quantity=2,compatible_models=array['Phone B','Phone C'] where id=$1",[created])
+      expect((await pg.query('select name,compatible_models,quantity from public.spare_parts where id=$1',[created])).rows)
+        .toEqual([{ name: 'Phone display', compatible_models: ['Phone B','Phone C'], quantity: 2 }])
+      await access(owner)
+      expect((await pg.query("select action from public.audit_logs where entity='spare_parts' and record_id=$1 order by id",[created])).rows)
+        .toEqual([{ action: 'insert' },{ action: 'update' }])
+
+      await access(cashier)
+      expect((await pg.query('select id from public.spare_parts where id=$1',[created])).rows).toEqual([{ id: created }])
+      await expect(pg.query("insert into public.spare_parts(shop_id,name) values($1,'Blocked spare')",[shop]))
+        .rejects.toThrow('row-level security')
+      await access(manager)
+      await pg.query('delete from public.spare_parts where id=$1',[created])
+      expect((await pg.query('select id from public.spare_parts where id=$1',[created])).rows).toHaveLength(0)
     } finally {
       await access(owner)
     }

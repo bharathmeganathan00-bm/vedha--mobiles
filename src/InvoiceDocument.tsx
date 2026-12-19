@@ -4,25 +4,29 @@ import { billHeader, originalLogo, paperLayout } from './branding'
 import { errorText, shopLogo } from './api'
 import { formatCoverageDate, formatDate, money, paperSizes, rupees, type Invoice, type Paper } from './domain'
 import { Button, ErrorLine, Field } from './ui'
+import { useLanguage } from './locale'
 
-const description = (item: Invoice['sales_invoice_items'][number]) => {
+const description = (item: Invoice['sales_invoice_items'][number], t: (text: string) => string) => {
   const s = item.snapshot
   return [
     [s.brand, s.model, s.ram, s.storage, s.colour].filter(Boolean).join(' · '),
-    s.variant && 'Variant ' + s.variant,
-    s.hsn && 'HSN/SAC ' + s.hsn,
-    s.imei1 && 'IMEI 1 ' + s.imei1,
-    s.imei2 && 'IMEI 2 ' + s.imei2,
-    s.serial && 'Serial ' + s.serial,
-    s.repair_number && 'Repair ' + s.repair_number,
-    s.issue && 'Issue ' + s.issue,
+    s.spare_category && t('Spare category') + ' ' + s.spare_category,
+    s.compatible_models?.length && t('Compatible with') + ' ' + s.compatible_models.join(', '),
+    s.details,
+    s.variant && t('Variant') + ' ' + s.variant,
+    s.hsn && t('HSN/SAC') + ' ' + s.hsn,
+    s.imei1 && t('IMEI 1') + ' ' + s.imei1,
+    s.imei2 && t('IMEI 2') + ' ' + s.imei2,
+    s.serial && t('Serial') + ' ' + s.serial,
+    s.repair_number && t('Repair') + ' ' + s.repair_number,
+    s.issue && t('Issue') + ' ' + s.issue,
     s.work_notes,
-    s.warranty_start && s.warranty_end ? 'Warranty ' + formatCoverageDate(s.warranty_start) + ' to ' + formatCoverageDate(s.warranty_end)
-      : s.warranty_days > 0 && 'Warranty ' + s.warranty_days + ' days',
+    s.warranty_start && s.warranty_end ? t('Warranty') + ' ' + formatCoverageDate(s.warranty_start) + ' ' + t('to') + ' ' + formatCoverageDate(s.warranty_end)
+      : s.warranty_days > 0 && t('Warranty') + ' ' + s.warranty_days + ' ' + t('days'),
   ].filter((value): value is string => typeof value === 'string' && value.length > 0)
 }
 
-function balanceRows(invoice: Invoice) {
+function balanceRows(invoice: Invoice, t: (text: string) => string) {
   const returned = invoice.sales_returns?.reduce((sum, entry) => sum + entry.amount, 0) ?? 0
   const refunded = invoice.sales_returns?.reduce((sum, entry) => sum + entry.refunded, 0) ?? 0
   const half = Math.floor(invoice.tax / 2)
@@ -31,21 +35,22 @@ function balanceRows(invoice: Invoice) {
   const grand = invoice.total - returned
   const netPaid = invoice.paid - refunded
   return [
-    ['Taxable subtotal', invoice.subtotal] as const,
+    [t('Taxable subtotal'), invoice.subtotal] as const,
     ...taxes,
-    ['Total', invoice.total] as const,
-    ...(returned ? [['Returns', -returned] as const, ['Net total', grand] as const] : []),
-    ['Net paid', netPaid] as const,
-    ['Balance', invoice.status === 'cancelled' ? 0 : grand - netPaid] as const,
+    [t('Total'), invoice.total] as const,
+    ...(returned ? [[t('Returns'), -returned] as const, [t('Net total'), grand] as const] : []),
+    [t('Net paid'), netPaid] as const,
+    [t('Balance'), invoice.status === 'cancelled' ? 0 : grand - netPaid] as const,
   ]
 }
 
-function shopDetails(invoice: Invoice) {
+function shopDetails(invoice: Invoice, t: (text: string) => string) {
   const shop = invoice.shop_snapshot
-  return [shop.name, shop.address, shop.phone, shop.gstin && 'GSTIN ' + shop.gstin].filter(Boolean)
+  return [shop.name, shop.address, shop.phone, shop.gstin && t('GSTIN') + ' ' + shop.gstin].filter(Boolean)
 }
 
 export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; paper: Paper; logo: string }) {
+  const { t } = useLanguage()
   const layout = paperLayout[paper]
   const thermal = paper.endsWith('mm')
   const shop = invoice.shop_snapshot
@@ -54,29 +59,29 @@ export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; pap
     width: layout.width + 'mm', padding: layout.margin + 'mm', minHeight: thermal ? undefined : layout.height + 'mm',
   }}>
     {shop.print_artwork
-      ? <img className="bill-artwork" src={billHeader(shop, paper)} alt="Original Vedha Mobile Service bill header" />
+      ? <img className="bill-artwork" src={billHeader(shop, paper)} alt={t('Original Vedha Mobile Service bill header')} />
       : <img className="document-logo" src={logo} alt="Vedha Mobiles" />}
-    {showDetails && <div className="print-shop-details">{shopDetails(invoice).map((value, index) => <div key={index}>{value}</div>)}</div>}
-    <h2>{invoice.status === 'cancelled' ? 'CANCELLED · ' : ''}{invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE'}</h2>
-    {invoice.billing_type === 'warranty' && <p className="invoice-coverage">Warranty bill</p>}
+    {showDetails && <div className="print-shop-details">{shopDetails(invoice, t).map((value, index) => <div key={index}>{value}</div>)}</div>}
+    <h2>{invoice.status === 'cancelled' ? t('CANCELLED · ') : ''}{t(invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE')}</h2>
+    {invoice.billing_type === 'warranty' && <p className="invoice-coverage">{t('Warranty bill')}</p>}
     <div className="invoice-meta">
-      <div><strong>Invoice</strong> {invoice.number}</div><div>{formatDate(invoice.issued_at)}</div>
-      <div><strong>Customer</strong> {invoice.customer.name || 'Walk-in'}</div>
+      <div><strong>{t('Invoice')}</strong> {invoice.number}</div><div>{formatDate(invoice.issued_at)}</div>
+      <div><strong>{t('Customer')}</strong> {invoice.customer.name || t('Walk-in')}</div>
       {invoice.customer.phone && <div>{invoice.customer.phone}</div>}
       {invoice.customer.address && <div>{invoice.customer.address}</div>}
-      {invoice.customer.gstin && <div>GSTIN {invoice.customer.gstin}</div>}
-      <div>{invoice.interstate ? 'Interstate supply' : 'Place of supply ' + shop.state}</div>
+      {invoice.customer.gstin && <div>{t('GSTIN')} {invoice.customer.gstin}</div>}
+      <div>{invoice.interstate ? t('Interstate supply') : t('Place of supply') + ' ' + shop.state}</div>
     </div>
     <table className="invoice-table">
-      <thead><tr><th>Item</th><th>Qty</th>{!thermal && <><th>Rate</th><th>Discount</th><th>Tax</th></>}<th>Amount</th></tr></thead>
+      <thead><tr><th>{t('Item')}</th><th>{t('Qty')}</th>{!thermal && <><th>{t('Rate')}</th><th>{t('Discount')}</th><th>{t('Tax')}</th></>}<th>{t('Amount')}</th></tr></thead>
       <tbody>{invoice.sales_invoice_items.map(item => <tr key={item.id}>
-        <td><strong>{item.snapshot.name}</strong>{description(item).map(value => <small key={value}>{value}</small>)}</td>
+        <td><strong>{item.snapshot.name}</strong>{description(item, t).map(value => <small key={value}>{value}</small>)}</td>
         <td>{item.qty}</td>{!thermal && <><td>{rupees(item.rate)}</td><td>{rupees(item.discount)}</td><td>{rupees(item.tax)}</td></>}
         <td>{rupees(item.total)}</td>
       </tr>)}</tbody>
     </table>
-    <dl className="invoice-totals">{balanceRows(invoice).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}</dl>
-    {!!invoice.payments.length && <p className="payment-summary">{[...new Set(invoice.payments.map(payment => payment.method))].join(' · ')}</p>}
+    <dl className="invoice-totals">{balanceRows(invoice, t).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}</dl>
+    {!!invoice.payments.length && <p className="payment-summary">{[...new Set(invoice.payments.map(payment => t(payment.method)))].join(' · ')}</p>}
     {shop.footer && <footer>{shop.footer}</footer>}
   </article>
 }
@@ -88,7 +93,7 @@ async function getImage(src: string) {
   return img
 }
 
-async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string) {
+async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: (text: string) => string) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const { width, height, margin } = paperLayout[paper]
   const thermal = paper.endsWith('mm')
@@ -110,32 +115,33 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string) {
       y += advance
     }
   }
-  if (thermal || !invoiceShop.print_artwork) shopDetails(invoice).forEach(write)
-  write((invoice.status === 'cancelled' ? 'CANCELLED - ' : '') + (invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE'))
-  if (invoice.billing_type === 'warranty') write('Warranty bill')
+  if (thermal || !invoiceShop.print_artwork) shopDetails(invoice, t).forEach(write)
+  write((invoice.status === 'cancelled' ? t('CANCELLED - ') : '') + t(invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE'))
+  if (invoice.billing_type === 'warranty') write(t('Warranty bill'))
   write(invoice.number + ' | ' + formatDate(invoice.issued_at))
-  write('Customer ' + (invoice.customer.name || 'Walk-in'))
-  for (const detail of [invoice.customer.phone, invoice.customer.address, invoice.customer.gstin && 'GSTIN ' + invoice.customer.gstin]) {
+  write(t('Customer') + ' ' + (invoice.customer.name || t('Walk-in')))
+  for (const detail of [invoice.customer.phone, invoice.customer.address, invoice.customer.gstin && t('GSTIN') + ' ' + invoice.customer.gstin]) {
     if (detail) write(detail)
   }
-  write(invoice.interstate ? 'Interstate supply' : 'Place of supply ' + invoiceShop.state)
+  write(invoice.interstate ? t('Interstate supply') : t('Place of supply') + ' ' + invoiceShop.state)
   autoTable(pdf, {
     startY: y, margin, styles: { fontSize, cellPadding: thermal ? 0.7 : 1.5, overflow: 'linebreak' },
     headStyles: { fillColor: [30, 41, 59] },
-    head: [thermal ? ['Item', 'Qty', 'Amount'] : ['Item', 'Qty', 'Rate', 'Discount', 'Tax', 'Amount']],
+    head: [thermal ? [t('Item'), t('Qty'), t('Amount')] : [t('Item'), t('Qty'), t('Rate'), t('Discount'), t('Tax'), t('Amount')]],
     body: invoice.sales_invoice_items.map(item => [
-      [item.snapshot.name, ...description(item)].join('\n'), item.qty,
+      [item.snapshot.name, ...description(item, t)].join('\n'), item.qty,
       ...(thermal ? [] : [rupees(item.rate), rupees(item.discount), rupees(item.tax)]), rupees(item.total),
     ]),
   })
   y = (pdf as typeof pdf & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5
-  balanceRows(invoice).forEach(([label, value]) => write(label + '  INR ' + rupees(value)))
-  if (invoice.payments.length) write([...new Set(invoice.payments.map(payment => payment.method))].join(' / '))
+  balanceRows(invoice, t).forEach(([label, value]) => write(label + '  INR ' + rupees(value)))
+  if (invoice.payments.length) write([...new Set(invoice.payments.map(payment => t(payment.method)))].join(' / '))
   if (invoiceShop.footer) write(invoiceShop.footer)
   pdf.save('Vedha-' + invoice.number + '.pdf')
 }
 
 export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
+  const { language, t } = useLanguage()
   const [paper, setPaper] = useState(invoice.paper)
   const [logo, setLogo] = useState(originalLogo)
   const [error, setError] = useState('')
@@ -152,7 +158,10 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
     setBusy(true)
     setError('')
     try {
-      if (pdf) await downloadInvoice(invoice, paper, logo)
+      if (pdf && language === 'hi') {
+        await getImage(invoice.shop_snapshot.print_artwork ? billHeader(invoice.shop_snapshot, paper) : logo)
+        window.print()
+      } else if (pdf) await downloadInvoice(invoice, paper, logo, t)
       else {
         await getImage(invoice.shop_snapshot.print_artwork ? billHeader(invoice.shop_snapshot, paper) : logo)
         window.print()
@@ -167,7 +176,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
       <Field label="Paper size"><select value={paper} onChange={event => setPaper(event.target.value as Paper)}>
         {paperSizes.map(size => <option key={size}>{size}</option>)}
       </select></Field>
-      <Button className="quiet" disabled={busy} onClick={() => void action(true)}><Download size={16} /> Download PDF</Button>
+      <Button className="quiet" disabled={busy} onClick={() => void action(true)}><Download size={16} /> {language === 'hi' ? 'Save Hindi PDF' : 'Download PDF'}</Button>
       <Button className="primary" disabled={busy} onClick={() => void action(false)}><Printer size={16} /> Print bill</Button>
     </div>
     <ErrorLine text={error} />

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { invoiceIssueFields, invoiceIssueTime, isPhoneCategory, itemTotals, paise } from '../src/domain'
+import { invoiceIssueFields, invoiceIssueTime, isPhoneCategory, itemTotals, paise, validImei } from '../src/domain'
 import { billHeader, defaultShop, suppliedBillHeader } from '../src/branding'
 
 describe('billing math', () => {
   const line = { rate: 20000, qty: 1, gst_bps: 1800, discount: 0 }
+  it('validates IMEI length without requiring a check digit', () => {
+    expect(validImei('490154203237518')).toBe(true)
+    expect(validImei('490154203237519')).toBe(true)
+    expect(validImei('49015420323751')).toBe(false)
+    expect(validImei('49015420323751a')).toBe(false)
+  })
+
   it('keeps the advertised amount for inclusive tax', () => {
     expect(itemTotals(line,'inclusive')).toEqual({ taxable: 16949, tax: 3051, total: 20000 })
   })

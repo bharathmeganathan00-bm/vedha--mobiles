@@ -9,6 +9,7 @@ import { exportRows } from '../export'
 import { Button, ErrorLine, Field, Loading, PageHeading } from '../ui'
 import { useWorkspace } from '../workspace'
 import { DataTable } from '../Table'
+import { Localized } from '../locale'
 
 type Report = {
   sales: number; expenses: number; count: number; tax: number; profit: number; stock: number; low_stock: number
@@ -48,7 +49,7 @@ export default function Dashboard({ reports }: { reports?: boolean }) {
     } catch (issue) { setError(errorText(issue)) }
   }
 
-  return <>
+  return <Localized><>
     <PageHeading title={reports ? 'Reports' : 'Dashboard'} description="Sales, expenses, payments and shop balances."
       actions={reports && <><Button className="quiet" onClick={() => window.print()}><Printer size={16} /> Print</Button>{(['csv','xlsx','pdf'] as const).map(kind =>
         <Button className="quiet" key={kind} disabled={!rows.length} onClick={() => void download(kind)}><Download size={15} /> {kind.toUpperCase()}</Button>)}</>} />
@@ -73,7 +74,7 @@ export default function Dashboard({ reports }: { reports?: boolean }) {
       </div>
       {reports && <>
         <div className="catalog-heading"><h2>Daily report</h2><input aria-label="Filter daily report" placeholder="Filter by date" value={search} onChange={event => setSearch(event.target.value)} /></div>
-        <DataTable rows={rows} columns={[
+        <DataTable rows={rows} exportable={!reports} columns={[
           { label: 'Date', render: row => row.day, sort: row => row.day },
           { label: 'Net sales', render: row => money(row.sales), sort: row => row.sales },
           { label: 'Expenses', render: row => money(row.expenses), sort: row => row.expenses },
@@ -81,6 +82,6 @@ export default function Dashboard({ reports }: { reports?: boolean }) {
         ]} />
       </>}
     </>}
-  </>
+  </></Localized>
 }
 

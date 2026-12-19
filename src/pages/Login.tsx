@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } f
 import { db, errorText, supabase } from '../api'
 import { originalLogo } from '../branding'
 import { Button, ErrorLine } from '../ui'
+import { Localized } from '../locale'
 
 export default function Login({ recovery, recovered }: { recovery: boolean; recovered: () => void }) {
   const [reset, setReset] = useState(false)
@@ -43,7 +44,7 @@ export default function Login({ recovery, recovered }: { recovery: boolean; reco
     form.setFocus('email')
   }
 
-  return <main className="login">
+  return <Localized><main className="login">
     <div className="login-card">
       <div className="login-visual">
         <div className="login-visual-art">
@@ -94,6 +95,6 @@ export default function Login({ recovery, recovered }: { recovery: boolean; reco
         </div>
       </section>
     </div>
-  </main>
+  </main></Localized>
 }
 
