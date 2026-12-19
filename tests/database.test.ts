@@ -303,6 +303,38 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     expect(await stock(id)).toBe(0)
   })
 
+  it('registers Mobile Phones-category quantity products as individual sellable devices', async () => {
+    const existingCategory = (await pg.query<{ id: string }>(
+      "select id from public.categories where shop_id=$1 and name='Mobile Phones'",[shop],
+    )).rows[0]
+    const category = existingCategory?.id ?? (await pg.query<{ id: string }>(
+      "insert into public.categories(shop_id,name) values ($1,'Mobile Phones') returning id",[shop],
+    )).rows[0].id
+    const phone = (await pg.query<{ id: string }>('select public.save_product($1,null,$2) as id',[shop,{
+      name: 'Phone model',sku: randomUUID(),category_id: category,kind: 'quantity',rate: 1500000,unit_cost: 1100000,
+      opening: 2,gst_bps: 1800,minimum_stock: 2,warranty_days: 365,
+    }])).rows[0].id
+    const register = 'select public.register_mobile($1,$2,$3) as id'
+    const first = (await pg.query<{ id: string }>(register,[shop,phone,{ serial: 'PHONE-' + randomUUID(),rate: 1500000,unit_cost: 1100000 }])).rows[0].id
+    const second = (await pg.query<{ id: string }>(register,[shop,phone,{ serial: 'PHONE-' + randomUUID(),rate: 1500000,unit_cost: 1100000 }])).rows[0].id
+    expect(await stock(phone)).toBe(2)
+    await pg.query(register,[shop,phone,{ serial: 'PHONE-' + randomUUID(),rate: 1500000,unit_cost: 1100000 }])
+    expect(await stock(phone)).toBe(3)
+    const barcode = 'VM' + first.replaceAll('-','').toUpperCase()
+    expect((await pg.query('select mobile_id from public.item_codes where shop_id=$1 and code=$2',[shop,barcode])).rows)
+      .toEqual([{ mobile_id: first }])
+
+    await expect(sale([{ productId: phone,qty: 1 }],1500000)).rejects.toThrow('Select a registered phone')
+    const bill = await sale([{ productId: phone,mobileId: first,qty: 1 }],1500000)
+    expect((await pg.query('select mobile_id from public.sales_invoice_items where invoice_id=$1',[bill])).rows)
+      .toEqual([{ mobile_id: first }])
+    expect((await pg.query('select status from public.mobile_units where id=$1',[first])).rows)
+      .toEqual([{ status: 'sold' }])
+    expect(await stock(phone)).toBe(2)
+    expect((await pg.query('select status from public.mobile_units where id=$1',[second])).rows)
+      .toEqual([{ status: 'available' }])
+  })
+
   it('records both IMEIs, rejects duplicates and issues a warranty', async () => {
     const id = await product('serialized',0,1500000,365)
     const input = { imei1: '490154203237518',imei2: '356938035643809',serial: 'TESTVM1',ram: '8 GB',storage: '128 GB',colour: 'Blue',rate: 1500000,unit_cost: 1100000 }

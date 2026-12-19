@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { Barcode, Download, IndianRupee, PackagePlus, Printer } from 'lucide-react'
 import JsBarcode from 'jsbarcode'
 import { allRows, db, errorText, result } from '../api'
 import { categoryLabelCode, readCategoryLabel, resolveLabelCategory } from '../categoryLabels'
-import { money, paise, type Category } from '../domain'
-import { Button, Empty, ErrorLine, Field, PageHeading } from '../ui'
+import { isPhoneCategory, money, paise, type Category, type ItemCode, type Product } from '../domain'
+import { Button, Empty, ErrorLine, Field, Loading, PageHeading } from '../ui'
 import { useWorkspace } from '../workspace'
 
 const sizes = [[25,15],[30,15],[40,20],[50,25],[50,30]]
 type Label = { code: string; name: string; price: number }
 
-function LabelPreview({ label, width, height, copies, logo, showLogo }: {
-  label: Label; width: number; height: number; copies: number; logo: string; showLogo: boolean
+type RegisteredDevice = { id: string; rate: number; item_codes: ItemCode[]; products: Product }
+
+function LabelPreview({ label, width, height, copies, logo, showLogo, receiveStock = true }: {
+  label: Label; width: number; height: number; copies: number; logo: string; showLogo: boolean; receiveStock?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [source, setSource] = useState('')
@@ -31,7 +33,7 @@ function LabelPreview({ label, width, height, copies, logo, showLogo }: {
     <div className="row label-tools">
       {source && <a className="button quiet" href={source} download={code + '.png'}><Download size={16} /> Barcode PNG</a>}
       <Button className="primary" disabled={!source} onClick={() => window.print()}><Printer size={16} /> Print labels</Button>
-      <Link className="button quiet" to="/stock/receive" state={{ barcode: code }}><PackagePlus size={16} /> Receive stock</Link>
+      {receiveStock && <Link className="button quiet" to="/stock/receive" state={{ barcode: code }}><PackagePlus size={16} /> Receive stock</Link>}
     </div>
     <div className="label-sheet">
       {Array.from({ length: copies }, (_, index) => <div key={index} className="barcode-label" style={{ width: width + 'mm', height: height + 'mm' }}>
@@ -46,6 +48,7 @@ function LabelPreview({ label, width, height, copies, logo, showLogo }: {
 
 export default function BarcodeLabels() {
   const { shop, logo } = useWorkspace()
+  const { id: deviceId } = useParams()
   const [categoryId, setCategoryId] = useState('')
   const [price, setPrice] = useState('')
   const [label, setLabel] = useState<Label | null>(null)
@@ -56,10 +59,32 @@ export default function BarcodeLabels() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const categories = useQuery({
-    queryKey: ['categories',shop.id],
+    queryKey: ['categories',shop.id], enabled: !deviceId,
     queryFn: () => allRows<Category>('categories',shop.id,'*','name'),
   })
+  const device = useQuery({
+    queryKey: ['device-barcode',shop.id,deviceId], enabled: !!deviceId,
+    queryFn: async () => result<RegisteredDevice | null>(await db().from('mobile_units')
+      .select('*,item_codes(code,kind),products!inner(*)').eq('shop_id',shop.id).eq('id',deviceId!).maybeSingle()),
+  })
   const [width,height] = size === 'custom' ? customSize : sizes[Number(size)]
+  const labelCategories = (categories.data ?? []).filter(category => !isPhoneCategory(category.name))
+
+  if (deviceId) {
+    const barcode = device.data?.item_codes.find(code => code.kind === 'barcode')?.code
+    if (device.isLoading) return <Loading />
+    if (device.error) return <><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><ErrorLine text={device.error.message} /></>
+    if (!device.data) return <><PageHeading title="Device barcode" description="Print a unique barcode for this phone." /><Empty title="Device unavailable" /></>
+    return <>
+      <PageHeading title="Device barcode" description={'Print a unique scan label for ' + device.data.products.name + '.'} />
+      {barcode
+        ? <section className="panel form-panel label-preview" aria-label="Device barcode preview">
+          <LabelPreview key={barcode} label={{ code: barcode, name: device.data.products.name, price: device.data.rate }}
+            width={50} height={30} copies={1} logo={logo} showLogo={false} receiveStock={false} />
+        </section>
+        : <ErrorLine text="This device has no barcode yet. Apply the device barcode migration and reload the page." />}
+    </>
+  }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -68,7 +93,7 @@ export default function BarcodeLabels() {
     setError('')
     setLabel(null)
     try {
-      const entries = categories.data ?? []
+      const entries = labelCategories
       const category = entries.find(entry => entry.id === categoryId)
       if (!category) throw new Error('Select a category.')
       const rate = paise(price)
@@ -98,7 +123,7 @@ export default function BarcodeLabels() {
             <select id="label-category" required value={categoryId} disabled={busy || categories.isLoading}
               onChange={event => { setCategoryId(event.target.value); setLabel(null); setError('') }}>
               <option value="">{categories.isLoading ? 'Loading categories…' : 'Select category'}</option>
-              {categories.data?.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+              {labelCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
             </select>
           </div>
           <div className="field">
@@ -108,7 +133,7 @@ export default function BarcodeLabels() {
                 onChange={event => { setPrice(event.target.value); setLabel(null); setError('') }} />
             </div>
           </div>
-          {categories.data?.length === 0 && <p className="muted">Add a category before generating labels.</p>}
+          {labelCategories.length === 0 && !categories.isLoading && <p className="muted">Barcode labels are for non-phone categories. Register individual phones in Mobile Inventory.</p>}
           <ErrorLine text={error || categories.error?.message} />
           <Button type="submit" className="primary" disabled={busy || !categoryId || !price.trim()}>
             <Barcode size={17} /> {busy ? 'Generating…' : 'Generate label'}

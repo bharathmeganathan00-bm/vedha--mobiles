@@ -112,7 +112,7 @@ function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
       </aside>
       <div className="app-content">
         <header className="topbar">
-          <Button className="icon-button mobile-toggle" aria-label="Open menu" onClick={() => setMobileMenu(!mobileMenu)}><Menu size={20} /></Button>
+          <Button className="icon-button mobile-toggle" aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu} onClick={() => setMobileMenu(!mobileMenu)}><Menu size={20} /></Button>
           <div className="breadcrumbs">Workspace <ChevronRight size={14} /> <strong>{section?.label}</strong></div>
           <div className="top-actions">
             {!billingOnly && <button className="global-search" aria-label="Search workspace" onClick={() => setSearch('')}><Search size={15} /><span>Search workspace</span></button>}
@@ -133,6 +133,7 @@ function Shell({ shop, staff }: { shop: Shop; staff: Staff }) {
           {['products','mobiles','categories','stock'].map(page => <Route key={page} path={'/' + page} element={authorized('inventory', <Inventory key={page} page={page} />)} />)}
           <Route path="/stock/receive" element={authorized('inventory', <StockIntake />)} />
           <Route path="/barcodes" element={authorized('inventory', <BarcodeLabels />)} />
+          <Route path="/barcodes/device/:id" element={authorized('inventory', <BarcodeLabels />)} />
           {([['purchases','purchase'],['suppliers','suppliers'],['customers','customers'],['repairs','repair'],['warranties','sales'],['expenses','expenses'],['cash','cash']] as const)
             .map(([page, right]) => <Route key={page} path={'/' + page} element={authorized(right, <Business key={page} page={page} />)} />)}
           <Route path="/settings" element={authorized('settings', <Settings key="settings" />)} />

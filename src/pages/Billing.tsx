@@ -8,7 +8,7 @@ import {
 import { allRows, db, errorText, result } from '../api'
 import { readCategoryLabel, resolveLabelCategory } from '../categoryLabels'
 import {
-  browserId, can, cartItem, formatCoverageDate, itemTotals, lineWarranty, money, paise, paperSizes, paymentMethods, rupees, taxChoices, totals, walkIn,
+  browserId, can, cartItem, formatCoverageDate, isPhoneCategory, itemTotals, lineWarranty, money, paise, paperSizes, paymentMethods, rupees, taxChoices, totals, walkIn,
   type BillingType, type CartItem, type Category, type Customer, type ItemCode, type Mobile, type Paper, type Payment, type PaymentMethod, type Product, type TaxMode, type WarrantyDetails,
 } from '../domain'
 import { Button, Empty, ErrorLine, Field, Loading, Modal, PageHeading } from '../ui'
@@ -88,6 +88,8 @@ export default function Billing() {
   })
   const products = (catalog.data ?? []).filter(product => product.active && (!category || product.category_id === category)
     && [product.name, product.brand, product.model, product.sku].join(' ').toLowerCase().includes(term.toLowerCase().trim()))
+  const phoneCategoryId = categories.data?.find(entry => isPhoneCategory(entry.name))?.id
+  const isPhoneProduct = (product: Product) => product.kind !== 'service' && product.category_id === phoneCategoryId
 
   useEffect(() => { localStorage.setItem(draftKey, JSON.stringify(draft)) }, [draft, draftKey])
   useEffect(() => { localStorage.setItem(heldKey, JSON.stringify(held)) }, [held, heldKey])
@@ -117,7 +119,11 @@ export default function Billing() {
   } = {}) {
     if (frozen) return
     setError('')
-    if (product.kind === 'serialized' && !mobile) { setDeviceModel(product); return }
+    if (product.kind === 'quantity' && product.category_id && (categories.isLoading || categories.error)) {
+      setError(categories.error?.message ?? 'Loading product categories. Try again in a moment.')
+      return
+    }
+    if ((product.kind === 'serialized' || isPhoneProduct(product)) && !mobile) { setDeviceModel(product); return }
     if (product.kind !== 'service' && product.stock <= 0) { setError('This product is out of stock.'); return }
     const next = cartItem(product, mobile, codes)
     const existing = draft.lines.find(line => lineKey(line) === lineKey(next))
@@ -148,6 +154,9 @@ export default function Billing() {
       matchedCategory = resolveLabelCategory(refreshed.data ?? [], key)
     }
     if (!matchedCategory) throw new Error('This label does not match a category in this shop.')
+    if (isPhoneCategory(matchedCategory.name)) {
+      throw new Error('Register each phone in Mobile Inventory, then scan its IMEI or serial number.')
+    }
     const candidates = await allRows<Product>('products', shop.id, '*', 'sku', {
       category_id: matchedCategory.id, rate, active: true, kind: 'quantity',
     })
@@ -279,6 +288,7 @@ export default function Billing() {
       localStorage.removeItem(draftKey)
       setPayment(null)
       await query.invalidateQueries({ queryKey: ['products', shop.id] })
+      void query.invalidateQueries({ queryKey: ['available-phones', shop.id] })
       void query.invalidateQueries({ queryKey: ['invoices', shop.id] })
       void query.invalidateQueries({ queryKey: ['warranties', shop.id] })
       navigate('/sales/' + response.data)
@@ -315,7 +325,7 @@ export default function Billing() {
         }}>{mode === 'normal' ? 'Normal billing' : 'Warranty billing'}</Button>)}
       {warrantyBill && <Button className="quiet" onClick={() => setClaimOpen(true)}><ShieldCheck size={16} /> Warranty claims</Button>}
     </div>
-    {!dialog && !payment && !editLine && !editWarranty && <ErrorLine text={error} />}
+    {!dialog && !payment && !editLine && !editWarranty && <ErrorLine text={error || categories.error?.message} />}
     {frozen && <div className="notice row"><span>A bill submission is pending confirmation.</span><Button className="primary" disabled={busy} onClick={() => void submit()}>Retry confirmation</Button></div>}
     <div className="billing-layout">
       <section className="catalog">
@@ -342,7 +352,7 @@ export default function Billing() {
         {catalog.isLoading ? <Loading /> : catalog.error ? <ErrorLine text={catalog.error.message} /> : products.length ? <div className="product-grid">
           {products.map(product => <button type="button" className="product-card" key={product.id} disabled={frozen || (product.kind !== 'service' && product.stock === 0)} onClick={() => add(product)}>
             <span className="product-card-top">
-              <span className="feature-icon">{product.kind === 'serialized' ? <Smartphone size={20} /> : <Package size={20} />}</span>
+              <span className="feature-icon">{product.kind === 'serialized' || isPhoneProduct(product) ? <Smartphone size={20} /> : <Package size={20} />}</span>
               <small>{product.kind === 'service' ? 'Service' : product.stock + ' in stock'}</small>
             </span>
             <span className="product-card-detail"><strong>{product.name}</strong><small className="product-sku">{product.sku}</small></span>

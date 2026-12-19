@@ -21,6 +21,7 @@ export type Shop = {
 }
 export type Staff = { shop_id: string; user_id: string; name: string; role: Role | LegacyRole; active: boolean; deleted_at?: string | null }
 export type Category = { id: string; name: string }
+export const isPhoneCategory = (name: string) => ['phones','mobile phones'].includes(name.trim().toLowerCase())
 export type Customer = { id?: string; name: string; phone: string; address: string; gstin: string }
 export const walkIn: Customer = { name: '', phone: '', address: '', gstin: '' }
 export type Product = {

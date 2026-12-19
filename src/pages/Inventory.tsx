@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Boxes, Download, Plus, ScanLine, Search } from 'lucide-react'
+import { Barcode, Boxes, Download, Plus, ScanLine, Search } from 'lucide-react'
 import { allRows, db, errorText, result, rpc } from '../api'
-import { formatDate, money, paise, rupees, type Category, type ItemCode, type Mobile, type Product } from '../domain'
+import { formatDate, isPhoneCategory, money, paise, rupees, type Category, type ItemCode, type Mobile, type Product } from '../domain'
 import { exportRows } from '../export'
 import { useWorkspace } from '../workspace'
 import { Button, ErrorLine, Field, Loading, Modal, PageHeading, Status } from '../ui'
@@ -33,6 +33,8 @@ export default function Inventory({ page }: { page: string }) {
   const movement = useQuery({ queryKey: ['stock',shop.id], enabled: page === 'stock',
     queryFn: () => allRows<Stock>('stock_movements',shop.id) })
   const items = products.data ?? []
+  const phoneCategoryId = categories.data?.find(entry => isPhoneCategory(entry.name))?.id
+  const deviceModels = items.filter(item => item.active && item.kind !== 'service' && item.category_id === phoneCategoryId)
   const product = record && 'sku' in record ? record : null
   const category = record && !('sku' in record) ? record : null
   const term = search.trim().toLowerCase()
@@ -52,6 +54,16 @@ export default function Inventory({ page }: { page: string }) {
     const read = (key: string) => String(fields.get(key) ?? '').trim()
     const cents = (key: string) => paise(read(key))
     try {
+      if (action === 'mobile') {
+        const identifiers = [read('imei1'),read('imei2'),read('serial')].filter(Boolean).map(value => value.toUpperCase())
+        if (!identifiers.length) throw new Error('Enter an IMEI or serial number.')
+        if (new Set(identifiers).size !== identifiers.length) {
+          throw new Error('IMEI 1, IMEI 2, and serial number must all be different.')
+        }
+        const duplicates = result<{ code: string }[]>(await db().from('item_codes').select('code')
+          .eq('shop_id',shop.id).in('code',identifiers))
+        if (duplicates.length) throw new Error('This IMEI or serial number is already registered.')
+      }
       if (action === 'product') {
         await rpc('save_product',{ p_shop: shop.id, p_id: product?.id ?? null, p_data: {
           name: read('name'), sku: read('sku'), category_id: read('category_id') || null, kind: product?.kind ?? read('kind'),
@@ -74,7 +86,10 @@ export default function Inventory({ page }: { page: string }) {
       }
       setAction(null)
       await query.invalidateQueries()
-    } catch (issue) { setError(errorText(issue)) }
+    } catch (issue) {
+      const message = errorText(issue)
+      setError(message.includes('item_codes_pkey') ? 'This IMEI or serial number is already registered.' : message)
+    }
     finally { setBusy(false) }
   }
 
@@ -114,6 +129,10 @@ export default function Inventory({ page }: { page: string }) {
       {page === 'mobiles' && <DataTable rows={[...(mobiles.data ?? [])].reverse().filter(row => [findProduct(row.product_id),row.colour,...row.item_codes.map(code => code.code)].join(' ').toLowerCase().includes(term))} columns={[
         { label: 'Device', render: unit => <><strong>{findProduct(unit.product_id)}</strong><small>{[unit.ram,unit.storage,unit.colour].filter(Boolean).join(' · ')}</small></> },
         { label: 'Identifiers', render: unit => unit.item_codes.map(code => <small key={code.code}>{code.kind.toUpperCase()} {code.code}</small>) },
+        { label: 'Barcode label', render: unit => {
+          const code = unit.item_codes.find(entry => entry.kind === 'barcode')
+          return code && <Link className="button quiet" to={'/barcodes/device/' + unit.id}><Barcode size={15} /> Print label</Link>
+        } },
         { label: 'Selling price', render: unit => money(unit.rate), sort: unit => unit.rate },
         { label: 'Status', render: unit => <Status value={unit.status} /> },
         { label: 'Registered', render: unit => formatDate(unit.created_at), sort: unit => unit.created_at },
@@ -127,7 +146,7 @@ export default function Inventory({ page }: { page: string }) {
       ]} />}
     </>}
     {action && <Modal title={{ product: product ? 'Edit product' : 'Add product', category: category ? 'Rename category' : 'Add category', mobile: 'Register device', stock: 'Adjust stock' }[action]} close={() => { if (!busy) setAction(null) }} wide={action === 'product'}>
-      <ErrorLine text={error} /><form className="form-stack" onSubmit={event => void submit(event)}>
+      <ErrorLine text={error || products.error?.message || categories.error?.message} /><form className="form-stack" onSubmit={event => void submit(event)}>
         {action === 'category' && <Field label="Name"><input name="name" required defaultValue={category?.name} /></Field>}
         {action === 'product' && <>
           <div className="form-grid">
@@ -147,7 +166,18 @@ export default function Inventory({ page }: { page: string }) {
           <Field label="Description"><textarea name="description" defaultValue={product?.description} /></Field>
           {product && <label className="check"><input type="checkbox" name="archive" defaultChecked={!product.active} /> Archive product</label>}
         </>}
-        {(action === 'mobile' || action === 'stock') && <Field label={action === 'mobile' ? 'Device model' : 'Product'}><select name="product" required><option value="">Select product</option>{items.filter(item => item.active && item.kind === (action === 'mobile' ? 'serialized' : 'quantity')).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>}
+        {(action === 'mobile' || action === 'stock') && <Field label={action === 'mobile' ? 'Device model' : 'Product'}><select name="product" required>
+          <option value="">Select {action === 'mobile' ? 'device model' : 'product'}</option>
+          {action === 'mobile'
+            ? products.isLoading || categories.isLoading
+              ? <option disabled>Loading device models…</option>
+              : deviceModels.length
+                ? deviceModels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)
+                : <option value="__none" disabled>No active products in Mobile Phones category</option>
+            : items.filter(item => item.active && item.kind === 'quantity').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></Field>}
+        {action === 'mobile' && !products.isLoading && !categories.isLoading && !products.error && !categories.error && deviceModels.length === 0 &&
+          <p className="notice">No active products were found in the Mobile Phones category. Add or activate a product in Products and assign it to Mobile Phones.</p>}
         {action === 'mobile' && <><p className="muted">Enter an IMEI or a serial number.</p><div className="form-grid">
           <Field label="IMEI 1"><input name="imei1" inputMode="numeric" pattern="[0-9]{15}" maxLength={15} /></Field>
           <Field label="IMEI 2"><input name="imei2" inputMode="numeric" pattern="[0-9]{15}" maxLength={15} /></Field>

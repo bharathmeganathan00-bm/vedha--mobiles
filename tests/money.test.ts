@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { invoiceIssueFields, invoiceIssueTime, itemTotals, paise } from '../src/domain'
+import { invoiceIssueFields, invoiceIssueTime, isPhoneCategory, itemTotals, paise } from '../src/domain'
 import { billHeader, defaultShop, suppliedBillHeader } from '../src/branding'
 
 describe('billing math', () => {
   const line = { rate: 20000, qty: 1, gst_bps: 1800, discount: 0 }
   it('keeps the advertised amount for inclusive tax', () => {
     expect(itemTotals(line,'inclusive')).toEqual({ taxable: 16949, tax: 3051, total: 20000 })
+  })
+
+  describe('phone product category', () => {
+    it('recognizes the Mobile Phones category and its previous alias', () => {
+      expect(isPhoneCategory(' Mobile Phones ')).toBe(true)
+      expect(isPhoneCategory('PHONES')).toBe(true)
+      expect(isPhoneCategory('Chargers')).toBe(false)
+    })
   })
   it('subtracts discounts before adding exclusive tax', () => {
     expect(itemTotals({ ...line, qty: 2, discount: 5000 },'exclusive')).toEqual({ taxable: 35000, tax: 6300, total: 41300 })
