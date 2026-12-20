@@ -281,6 +281,24 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     await expect(pg.query('select public.return_sale_item($1,$2,$3,1,$4,true,$5,$6)',[shop,bill,line,'Customer return','Cash',randomUUID()])).rejects.toThrow('Return quantity')
   })
 
+  it('deletes unused products and archives products with sales history', async () => {
+    const unused = await product('quantity',0)
+    expect((await pg.query<{ outcome: string }>('select public.delete_product($1,$2) as outcome',[shop,unused])).rows)
+      .toEqual([{ outcome: 'deleted' }])
+    expect((await pg.query('select id from public.products where id=$1',[unused])).rows).toEqual([])
+    expect((await pg.query('select code from public.item_codes where product_id=$1',[unused])).rows).toEqual([])
+
+    const used = await product('quantity',1)
+    await sale([{ productId: used,qty: 1 }],20000)
+    expect(await stock(used)).toBe(0)
+    expect((await pg.query<{ outcome: string }>('select public.delete_product($1,$2) as outcome',[shop,used])).rows)
+      .toEqual([{ outcome: 'archived' }])
+    expect((await pg.query('select active from public.products where id=$1',[used])).rows).toEqual([{ active: false }])
+    expect((await pg.query('select id from public.sales_invoice_items where product_id=$1',[used])).rows).toHaveLength(1)
+    await pg.query('select public.set_product_active($1,$2,true)',[shop,used])
+    expect((await pg.query('select active from public.products where id=$1',[used])).rows).toEqual([{ active: true }])
+  })
+
   it('receives a category label into a new stock item and retries without doubling stock', async () => {
     const category = (await pg.query<{ id: string }>("select id from public.categories where shop_id=$1 and name='Back Covers'",[shop])).rows[0].id
     const code = categoryLabelCode(category,27995)

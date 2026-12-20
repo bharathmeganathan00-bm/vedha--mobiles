@@ -395,12 +395,16 @@ kbd { border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; fon
 .label-options summary { cursor: pointer; color: var(--text); font-weight: 650; }
 .label-options .form-stack { margin-top: 12px; }
 .label-sheet { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
+.label-sheet-page { display: contents; }
 .barcode-label { color: #111; background: #fff; display: flex; flex-direction: column; align-items: stretch; text-align: center; overflow: hidden; padding: .7mm; font: 7px/1 Arial,sans-serif; }
-.barcode-label > div { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.barcode-label > div { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; }
+.barcode-brand { flex: 0 0 auto; }
+.barcode-shop { font-size: 6px; }
+.barcode-product { font-size: 6px; }
 .barcode-label strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .barcode-price { font-size: 8px; margin: 1px 0; }
 .barcode-label small { margin-top: 1px; overflow-wrap: anywhere; line-height: 1.12; font-size: 6px; }
-.barcode-logo { width: 3mm; height: 3mm; object-fit: contain; }
+.barcode-logo { width: 2.5mm; height: 2.5mm; object-fit: contain; }
 .barcode-image { min-height: 4mm; width: 100%; object-fit: fill; flex: 1; image-rendering: pixelated; }
 .job-slip { color: #111; background: #fff; }
 
@@ -482,9 +486,10 @@ kbd { border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; fon
   .invoice-table thead { display: table-header-group; }
   .invoice-paper img { print-color-adjust: exact; }
   .label-sheet { display: block; padding: 0; }
+  .label-sheet-page { display: grid; box-sizing: border-box; width: 194mm; height: 281mm; gap: 2mm; justify-content: center; align-content: start; break-inside: avoid; break-after: page; }
+  .label-sheet-page:last-child { break-after: auto; }
   .settings-layout:has(.label-sheet) { display: block; }
-  .barcode-label { break-inside: avoid; break-after: page; }
-  .barcode-label:last-child { break-after: auto; }
+  .barcode-label { break-inside: avoid; break-after: auto; }
   body:has(.job-slip) #root { display: none; }
   .dialog-content:has(.job-slip) { position: static; transform: none; padding: 0; width: auto; background: none; max-height: none; box-shadow: none; border: 0; }
   .table-scroll { overflow: visible; }

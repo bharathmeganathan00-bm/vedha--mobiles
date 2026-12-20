@@ -15,12 +15,19 @@ type Label = { code: string; name: string; price: number }
 
 type RegisteredDevice = { id: string; rate: number; item_codes: ItemCode[]; products: Product }
 
-function LabelPreview({ label, width, height, copies, logo, showLogo, receiveStock = true }: {
-  label: Label; width: number; height: number; copies: number; logo: string; showLogo: boolean; receiveStock?: boolean
+function LabelPreview({ label, shopName, width, height, copies, setCopies, logo, receiveStock = true }: {
+  label: Label; shopName: string; width: number; height: number; copies: number; setCopies: (copies: number) => void; logo: string; receiveStock?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [source, setSource] = useState('')
   const { code, name, price } = label
+  const pageWidth = 194
+  const pageHeight = 281
+  const gap = 2
+  const columns = Math.max(1,Math.floor((pageWidth + gap) / (width + gap)))
+  const rows = Math.max(1,Math.floor((pageHeight + gap) / (height + gap)))
+  const labelsPerPage = columns * rows
+  const pageCount = Math.ceil(copies / labelsPerPage)
 
   useEffect(() => {
     if (!canvas.current) return
@@ -30,18 +37,32 @@ function LabelPreview({ label, width, height, copies, logo, showLogo, receiveSto
 
   return <Localized><>
     <canvas ref={canvas} hidden />
-    <style media="print">{'@page { size: ' + width + 'mm ' + height + 'mm; margin: 0; }'}</style>
+    <style media="print">{'@page { size: A4 portrait; margin: 8mm; }'}</style>
     <div className="row label-tools">
       {source && <a className="button quiet" href={source} download={code + '.png'}><Download size={16} /> Barcode PNG</a>}
       <Button className="primary" disabled={!source} onClick={() => window.print()}><Printer size={16} /> Print labels</Button>
       {receiveStock && <Link className="button quiet" to="/stock/receive" state={{ barcode: code }}><PackagePlus size={16} /> Receive stock</Link>}
+      <Field label="Copies"><input type="number" min="1" max="100" value={copies}
+        onChange={event => {
+          const value = Number(event.target.value)
+          setCopies(Number.isFinite(value) ? Math.max(1,Math.min(100,Math.trunc(value))) : 1)
+        }} /></Field>
     </div>
     <div className="label-sheet">
-      {Array.from({ length: copies }, (_, index) => <div key={index} className="barcode-label" style={{ width: width + 'mm', height: height + 'mm' }}>
-        <div>{showLogo && <img className="barcode-logo" src={logo} alt="" />}<NoTranslate><strong title={name}>{name}</strong></NoTranslate></div>
-        <strong className="barcode-price">{money(price)}</strong>
-        {source && <img className="barcode-image" src={source} alt={'Barcode ' + code} />}
-        <small>{code}</small>
+      {Array.from({ length: pageCount }, (_, pageIndex) => <div key={pageIndex} className="label-sheet-page" style={{
+        gridTemplateColumns: 'repeat(' + columns + ', ' + width + 'mm)',
+        gridAutoRows: height + 'mm',
+      }}>
+        {Array.from({ length: Math.min(labelsPerPage,copies - pageIndex * labelsPerPage) }, (_, index) => <div key={index} className="barcode-label" style={{ width: width + 'mm', height: height + 'mm' }}>
+          <div className="barcode-brand">
+            <img className="barcode-logo" src={logo} alt="" />
+            <NoTranslate><strong className="barcode-shop">{shopName}</strong></NoTranslate>
+          </div>
+          <NoTranslate><strong className="barcode-product" title={name}>{name}</strong></NoTranslate>
+          <strong className="barcode-price">{money(price)}</strong>
+          {source && <img className="barcode-image" src={source} alt={'Barcode ' + code} />}
+          <small>{code}</small>
+        </div>)}
       </div>)}
     </div>
   </></Localized>
@@ -56,7 +77,6 @@ export default function BarcodeLabels() {
   const [size, setSize] = useState('3')
   const [customSize, setCustomSize] = useState([50,25])
   const [copies, setCopies] = useState(1)
-  const [showLogo, setShowLogo] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const categories = useQuery({
@@ -81,7 +101,7 @@ export default function BarcodeLabels() {
       {barcode
         ? <section className="panel form-panel label-preview" aria-label="Device barcode preview">
           <LabelPreview key={barcode} label={{ code: barcode, name: device.data.products.name, price: device.data.rate }}
-            width={50} height={30} copies={1} logo={logo} showLogo={false} receiveStock={false} />
+            shopName={shop.name} width={50} height={30} copies={copies} setCopies={setCopies} logo={logo} receiveStock={false} />
         </section>
         : <ErrorLine text="This device has no barcode yet. Apply the device barcode migration and reload the page." />}
     </></Localized>
@@ -148,19 +168,16 @@ export default function BarcodeLabels() {
                 {sizes.map(([w,h],index) => <option key={w + ':' + h} value={index}>{w} × {h} mm</option>)}
                 <option value="custom">Custom</option>
               </select></Field>
-              <Field label="Copies"><input type="number" min="1" max="100" value={copies}
-                onChange={event => setCopies(Math.max(1,Math.min(100,Math.trunc(Number(event.target.value)))))} /></Field>
             </div>
             {size === 'custom' && <div className="form-grid">{customSize.map((value,index) => <Field key={index} label={index ? 'Height (mm)' : 'Width (mm)'}>
               <input type="number" min={index ? '12' : '25'} max="100" value={value}
                 onChange={event => setCustomSize(current => current.map((dimension,i) => i === index ? Math.min(100,Math.max(index ? 12 : 25,Number(event.target.value))) : dimension))} />
             </Field>)}</div>}
-            <label className="check"><input type="checkbox" checked={showLogo} onChange={event => setShowLogo(event.target.checked)} /> Show logo</label>
           </div>
         </details>}
       </section>
       <section className="panel form-panel label-preview" aria-label="Label preview">
-        {label ? <LabelPreview key={label.code} label={label} width={width} height={height} copies={copies} logo={logo} showLogo={showLogo} />
+        {label ? <LabelPreview key={label.code} label={label} shopName={shop.name} width={width} height={height} copies={copies} setCopies={setCopies} logo={logo} />
           : <Empty title="Label preview" message="Generate a label to preview and print it." />}
       </section>
     </div>
