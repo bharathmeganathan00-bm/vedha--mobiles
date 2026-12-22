@@ -13,6 +13,90 @@ import { Localized, NoTranslate } from '../locale'
 const sizes = [[25,15],[30,15],[40,20],[50,25],[50,30]]
 type Label = { code: string; name: string; price: number }
 
+const pageWidth = 194
+const pageHeight = 281
+const labelGap = 2
+const pageMargin = 8
+const exportDpi = 300
+
+function labelLayout(width: number, height: number) {
+  const columns = Math.max(1,Math.floor((pageWidth + labelGap) / (width + labelGap)))
+  const rows = Math.max(1,Math.floor((pageHeight + labelGap) / (height + labelGap)))
+  return { columns, rows, labelsPerPage: columns * rows }
+}
+
+function loadImage(source: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image()
+    if (/^https?:/i.test(source)) image.crossOrigin = 'anonymous'
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('The shop logo could not be loaded for the PNG sheet.'))
+    image.src = source
+  })
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, barcode: HTMLCanvasElement, logo: HTMLImageElement, label: Label, shopName: string, x: number, y: number, width: number, height: number) {
+  const mm = (pixels: number) => pixels * 25.4 / 96
+  const padding = .7
+  const left = x + padding
+  const innerWidth = width - padding * 2
+  const brandFont = mm(6)
+  const productFont = mm(6)
+  const priceFont = mm(8)
+  const codeFont = mm(6)
+  const brandHeight = 2.5
+  const productHeight = productFont
+  const priceHeight = priceFont + mm(2)
+  const codeHeight = codeFont * 1.12 + mm(1)
+  const barcodeY = y + padding + brandHeight + productHeight + priceHeight
+  const barcodeHeight = Math.max(4, height - padding * 2 - brandHeight - productHeight - priceHeight - codeHeight)
+
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(x, y, width, height)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(x, y, width, height)
+  ctx.clip()
+  ctx.fillStyle = '#111'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = 'bold ' + brandFont + 'px Arial,sans-serif'
+  const brandText = shopName
+  const brandTextWidth = ctx.measureText(brandText).width
+  const logoSize = 2.5
+  const brandGap = mm(2)
+  const brandWidth = logoSize + brandGap + brandTextWidth
+  const brandX = x + (width - brandWidth) / 2
+  const logoRatio = Math.min(logoSize / logo.naturalWidth, logoSize / logo.naturalHeight)
+  const logoWidth = logo.naturalWidth * logoRatio
+  const logoHeight = logo.naturalHeight * logoRatio
+  ctx.drawImage(logo, brandX, y + padding + (brandHeight - logoHeight) / 2, logoWidth, logoHeight)
+  ctx.fillText(brandText, brandX + logoSize + brandGap + brandTextWidth / 2, y + padding + brandHeight / 2)
+
+  ctx.font = 'bold ' + productFont + 'px Arial,sans-serif'
+  ctx.fillText(label.name, x + width / 2, y + padding + brandHeight + productHeight / 2, innerWidth)
+  ctx.font = 'bold ' + priceFont + 'px Arial,sans-serif'
+  ctx.fillText(money(label.price), x + width / 2, y + padding + brandHeight + productHeight + priceHeight / 2, innerWidth)
+  ctx.drawImage(barcode, left, barcodeY, innerWidth, barcodeHeight)
+
+  ctx.font = codeFont + 'px Arial,sans-serif'
+  ctx.textBaseline = 'top'
+  const codeY = barcodeY + barcodeHeight + mm(1)
+  const codeLineHeight = codeFont * 1.12
+  let codeLine = ''
+  let codeLineIndex = 0
+  for (const character of label.code) {
+    const candidate = codeLine + character
+    if (ctx.measureText(candidate).width > innerWidth && codeLine) {
+      ctx.fillText(codeLine, x + width / 2, codeY + codeLineIndex * codeLineHeight, innerWidth)
+      codeLine = character
+      codeLineIndex += 1
+    } else codeLine = candidate
+  }
+  if (codeLine) ctx.fillText(codeLine, x + width / 2, codeY + codeLineIndex * codeLineHeight, innerWidth)
+  ctx.restore()
+}
+
 type RegisteredDevice = { id: string; rate: number; item_codes: ItemCode[]; products: Product }
 
 function LabelPreview({ label, shopName, width, height, copies, setCopies, logo, receiveStock = true }: {
@@ -20,13 +104,12 @@ function LabelPreview({ label, shopName, width, height, copies, setCopies, logo,
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [source, setSource] = useState('')
+  const [copiesInput, setCopiesInput] = useState(String(copies))
+  const [selectedSheet, setSelectedSheet] = useState(0)
+  const [downloadError, setDownloadError] = useState('')
+  const [downloading, setDownloading] = useState(false)
   const { code, name, price } = label
-  const pageWidth = 194
-  const pageHeight = 281
-  const gap = 2
-  const columns = Math.max(1,Math.floor((pageWidth + gap) / (width + gap)))
-  const rows = Math.max(1,Math.floor((pageHeight + gap) / (height + gap)))
-  const labelsPerPage = columns * rows
+  const { columns, labelsPerPage } = labelLayout(width, height)
   const pageCount = Math.ceil(copies / labelsPerPage)
 
   useEffect(() => {
@@ -35,19 +118,77 @@ function LabelPreview({ label, shopName, width, height, copies, setCopies, logo,
     setSource(canvas.current.toDataURL('image/png'))
   }, [code])
 
+  useEffect(() => {
+    setSelectedSheet(current => Math.min(current, pageCount - 1))
+  }, [pageCount])
+
+  async function downloadSheet() {
+    if (!canvas.current || downloading) return
+    setDownloading(true)
+    setDownloadError('')
+    try {
+      const logoImage = await loadImage(logo)
+      const sheet = document.createElement('canvas')
+      sheet.width = Math.round(210 / 25.4 * exportDpi)
+      sheet.height = Math.round(297 / 25.4 * exportDpi)
+      const ctx = sheet.getContext('2d')
+      if (!ctx) throw new Error('Could not prepare the A4 PNG sheet.')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, sheet.width, sheet.height)
+      ctx.scale(exportDpi / 25.4, exportDpi / 25.4)
+
+      const gridWidth = columns * width + (columns - 1) * labelGap
+      const startX = pageMargin + (pageWidth - gridWidth) / 2
+      const firstLabel = selectedSheet * labelsPerPage
+      const labelsOnSheet = Math.min(labelsPerPage, copies - firstLabel)
+      for (let index = 0; index < labelsOnSheet; index += 1) {
+        const x = startX + (index % columns) * (width + labelGap)
+        const y = pageMargin + Math.floor(index / columns) * (height + labelGap)
+        drawLabel(ctx, canvas.current, logoImage, label, shopName, x, y, width, height)
+      }
+
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        sheet.toBlob(result => result ? resolve(result) : reject(new Error('Could not create the A4 PNG sheet.')), 'image/png')
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = code + '-sheet-' + (selectedSheet + 1) + '.png'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (issue) {
+      setDownloadError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   return <Localized><>
     <canvas ref={canvas} hidden />
     <style media="print">{'@page { size: A4 portrait; margin: 8mm; }'}</style>
     <div className="row label-tools">
-      {source && <a className="button quiet" href={source} download={code + '.png'}><Download size={16} /> Barcode PNG</a>}
+      <Button className="quiet" disabled={!source || downloading} onClick={() => void downloadSheet()}><Download size={16} /> {downloading ? 'Preparing PNG…' : 'Download A4 PNG'}</Button>
+      {pageCount > 1 && <Field label="A4 sheet"><select value={selectedSheet} onChange={event => setSelectedSheet(Number(event.target.value))}>
+        {Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>Sheet {index + 1}</option>)}
+      </select></Field>}
+      <span className="muted">{labelsPerPage} labels per A4 sheet · {pageCount} {pageCount === 1 ? 'sheet' : 'sheets'}</span>
       <Button className="primary" disabled={!source} onClick={() => window.print()}><Printer size={16} /> Print labels</Button>
       {receiveStock && <Link className="button quiet" to="/stock/receive" state={{ barcode: code }}><PackagePlus size={16} /> Receive stock</Link>}
-      <Field label="Copies"><input type="number" min="1" max="100" value={copies}
+      <Field label="Copies"><input type="number" min="1" max="100" value={copiesInput}
         onChange={event => {
-          const value = Number(event.target.value)
-          setCopies(Number.isFinite(value) ? Math.max(1,Math.min(100,Math.trunc(value))) : 1)
+          const input = event.target.value
+          setCopiesInput(input)
+          const value = Number(input)
+          if (input && Number.isFinite(value) && value >= 1) setCopies(Math.min(100,Math.trunc(value)))
+        }}
+        onBlur={() => {
+          const value = Number(copiesInput)
+          const normalized = copiesInput && Number.isFinite(value) && value >= 1 ? Math.min(100,Math.trunc(value)) : copies
+          setCopies(normalized)
+          setCopiesInput(String(normalized))
         }} /></Field>
     </div>
+    <ErrorLine text={downloadError} />
     <div className="label-sheet">
       {Array.from({ length: pageCount }, (_, pageIndex) => <div key={pageIndex} className="label-sheet-page" style={{
         gridTemplateColumns: 'repeat(' + columns + ', ' + width + 'mm)',
