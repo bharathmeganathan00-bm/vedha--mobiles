@@ -281,6 +281,28 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     await expect(pg.query('select public.return_sale_item($1,$2,$3,1,$4,true,$5,$6)',[shop,bill,line,'Customer return','Cash',randomUUID()])).rejects.toThrow('Return quantity')
   })
 
+  it('creates and sells opening stock without requiring a purchase cost', async () => {
+    try {
+      const id = (await pg.query<{ id: string }>('select public.save_product($1,null,$2) as id',[shop,{
+        name: 'No-cost opening stock',sku: randomUUID(),kind: 'quantity',rate: 20000,opening: 2,
+        gst_bps: 1800,minimum_stock: 2,warranty_days: 0,
+      }])).rows[0].id
+      expect(await stock(id)).toBe(2)
+      await pg.exec('reset role')
+      expect((await pg.query('select unit_cost from private.product_costs where product_id=$1',[id])).rows)
+        .toEqual([{ unit_cost: 0 }])
+      await access(owner)
+      const bill = await sale([{ productId: id,qty: 1 }],20000)
+      expect(await stock(id)).toBe(1)
+      await pg.exec('reset role')
+      expect((await pg.query(
+        'select unit_cost from private.sale_costs where item_id=(select id from public.sales_invoice_items where invoice_id=$1)',[bill],
+      )).rows).toEqual([{ unit_cost: 0 }])
+    } finally {
+      await access(owner)
+    }
+  })
+
   it('deletes unused products and archives products with sales history', async () => {
     const unused = await product('quantity',0)
     expect((await pg.query<{ outcome: string }>('select public.delete_product($1,$2) as outcome',[shop,unused])).rows)

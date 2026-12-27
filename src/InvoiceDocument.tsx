@@ -90,10 +90,10 @@ export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; pap
       <div>{invoice.interstate ? t('Interstate supply') : t('Place of supply') + ' ' + shop.state}</div>
     </div>
     <table className="invoice-table">
-      <thead><tr><th>{t('Item')}</th><th>{t('Qty')}</th>{!thermal && <><th>{t('Rate')}</th><th>{t('Discount')}</th><th>{t('Tax')}</th></>}<th>{t('Amount')}</th></tr></thead>
+      <thead><tr><th>{t('Item')}</th><th>{t('Qty')}</th>{!thermal && <><th>{t('Rate')}</th>{invoice.mode !== 'none' && <><th>{t('Discount')}</th><th>{t('Tax')}</th></>}</>}<th>{t('Amount')}</th></tr></thead>
       <tbody>{invoice.sales_invoice_items.map(item => <tr key={item.id}>
         <td><strong>{item.snapshot.name}</strong>{description(item, t).map(value => <small key={value}>{value}</small>)}</td>
-        <td>{item.qty}</td>{!thermal && <><td>{rupees(item.rate)}</td><td>{rupees(item.discount)}</td><td>{rupees(item.tax)}</td></>}
+        <td>{item.qty}</td>{!thermal && <><td>{rupees(item.rate)}</td>{invoice.mode !== 'none' && <><td>{rupees(item.discount)}</td><td>{rupees(item.tax)}</td></>}</>}
         <td>{rupees(item.total)}</td>
       </tr>)}</tbody>
     </table>
@@ -111,7 +111,7 @@ async function getImage(src: string) {
 }
 
 async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: (text: string) => string) {
-  const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const [{ jsPDF, GState }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const { width, height, margin } = paperLayout[paper]
   const thermal = paper.endsWith('mm')
   const invoiceShop = invoice.shop_snapshot
@@ -119,6 +119,19 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: 
   const pdf = new jsPDF({ unit: 'mm', format: [width, height] })
   const fontSize = thermal ? 7 : 10
   pdf.setFontSize(fontSize)
+  const watermark = await getImage(originalLogo)
+  const watermarkSize = thermal ? 28 : Math.min(width, height) * 0.58
+  pdf.saveGraphicsState()
+  pdf.setGState(new GState({ opacity: 0.08 }))
+  pdf.addImage(
+    watermark,
+    'PNG',
+    (width - watermarkSize) / 2,
+    (height - watermarkSize) / 2,
+    watermarkSize,
+    watermarkSize,
+  )
+  pdf.restoreGraphicsState()
   const source = await getImage(showArtwork ? billHeader(invoiceShop, paper) : logo)
   const headerWidth = showArtwork ? width - margin * 2 : 16
   const headerHeight = source.naturalHeight * headerWidth / source.naturalWidth
@@ -156,10 +169,14 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: 
   autoTable(pdf, {
     startY: y, margin, styles: { fontSize, cellPadding: thermal ? 0.7 : 1.5, overflow: 'linebreak' },
     headStyles: { fillColor: [30, 41, 59] },
-    head: [thermal ? [t('Item'), t('Qty'), t('Amount')] : [t('Item'), t('Qty'), t('Rate'), t('Discount'), t('Tax'), t('Amount')]],
+    head: [thermal
+      ? [t('Item'), t('Qty'), t('Amount')]
+      : invoice.mode === 'none'
+        ? [t('Item'), t('Qty'), t('Rate'), t('Amount')]
+        : [t('Item'), t('Qty'), t('Rate'), t('Discount'), t('Tax'), t('Amount')]],
     body: invoice.sales_invoice_items.map(item => [
       [item.snapshot.name, ...description(item, t)].join('\n'), item.qty,
-      ...(thermal ? [] : [rupees(item.rate), rupees(item.discount), rupees(item.tax)]), rupees(item.total),
+      ...(thermal ? [] : [rupees(item.rate), ...(invoice.mode === 'none' ? [] : [rupees(item.discount), rupees(item.tax)])]), rupees(item.total),
     ]),
   })
   y = (pdf as typeof pdf & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5

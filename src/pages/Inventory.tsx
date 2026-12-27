@@ -15,7 +15,7 @@ import { Localized, NoTranslate } from '../locale'
 
 type Unit = Mobile & { item_codes: ItemCode[] }
 type Stock = { id: string; product_id: string; kind: string; previous: number; quantity: number; updated: number; reason: string; created_at: string }
-type Action = 'product' | 'category' | 'mobile' | 'stock'
+type Action = 'product' | 'category' | 'mobile' | 'stock' | 'addStock'
 const titles: Record<string, [string, string]> = {
   products: ['Products','Manage sellable items, services and mobile models.'],
   categories: ['Categories','Organize the catalog for quick billing.'],
@@ -183,7 +183,7 @@ export default function Inventory({ page }: { page: string }) {
           category_id: read('category_id') || null,
           kind,
           brand: brandValue, model: modelValue, description: product?.description ?? '', rate: cents('rate'),
-          unit_cost: read('unit_cost') ? cents('unit_cost') : null, opening: kind === 'quantity' ? Number(read('opening')) : 0,
+          opening: kind === 'quantity' ? Number(read('opening')) : 0,
           gst_bps: product?.gst_bps ?? 1800, hsn: product?.hsn ?? '', minimum_stock: product?.minimum_stock ?? 2,
           warranty_days: Number(read('warranty_days')), active: product?.active ?? true, barcode: '',
         } })
@@ -198,6 +198,11 @@ export default function Inventory({ page }: { page: string }) {
         } })
       } else if (action === 'stock') {
         await rpc('adjust_stock',{ p_shop: shop.id, p_product: read('product'), p_qty: Number(read('qty')), p_reason: read('reason') })
+      } else if (action === 'addStock' && product) {
+        const qty = Number(read('qty'))
+        if (!Number.isSafeInteger(qty) || qty < 1 || qty > 2147483647) throw new Error('Enter a positive whole quantity.')
+        await rpc('add_product_stock',{ p_shop: shop.id, p_product: product.id, p_qty: qty, p_cost: cents('unit_cost') })
+        setNotice(qty + (qty === 1 ? ' unit added to stock.' : ' units added to stock.'))
       }
       setAction(null)
       await query.invalidateQueries()
@@ -238,6 +243,7 @@ export default function Inventory({ page }: { page: string }) {
         { label: 'Status', render: item => <Status value={item.active ? 'active' : 'archived'} /> },
         { label: 'Manage', render: item => <div className="row">
           <Button className="quiet" onClick={() => open('product',item)}>Edit</Button>
+          {item.kind === 'quantity' && item.active && <Button className="quiet" onClick={() => open('addStock',item)}><Plus size={15} /> Add stock</Button>}
           {!item.active && <Button className="quiet" disabled={busy} onClick={() => void restoreProduct(item)}>Restore</Button>}
           <Button className="danger" aria-label={'Delete ' + item.name} disabled={busy} onClick={() => {
             setError('')
@@ -270,7 +276,7 @@ export default function Inventory({ page }: { page: string }) {
         { label: 'Recorded', render: row => formatDate(row.created_at), sort: row => row.created_at },
       ]} />}
     </>}
-    {action && <Modal title={{ product: product ? 'Edit product' : 'Add product', category: category ? 'Rename category' : 'Add category', mobile: 'Register device', stock: 'Adjust stock' }[action]} close={() => { if (!busy) setAction(null) }} wide={action === 'product'}>
+    {action && <Modal title={{ product: product ? 'Edit product' : 'Add product', category: category ? 'Rename category' : 'Add category', mobile: 'Register device', stock: 'Adjust stock', addStock: product ? 'Add stock - ' + product.name : 'Add stock' }[action]} close={() => { if (!busy) setAction(null) }} wide={action === 'product'}>
       <ErrorLine text={error || products.error?.message || categories.error?.message} /><form className="form-stack" onSubmit={event => void submit(event)}>
         {action === 'category' && <Field label="Name"><input name="name" required defaultValue={category?.name} /></Field>}
         {action === 'product' && <>
@@ -304,9 +310,17 @@ export default function Inventory({ page }: { page: string }) {
             <Field label="Selling price (₹)"><input name="rate" inputMode="decimal" required defaultValue={product ? rupees(product.rate) : ''} /></Field>
             <Field label="Warranty days"><input name="warranty_days" type="number" min="0" max="3650" defaultValue={product?.warranty_days ?? 0} required /></Field>
             {!product && !isPhoneProductCategory && <Field label="In-hand stock"><input name="opening" type="number" min="0" value={openingStock} onChange={event => setOpeningStock(event.target.value)} /></Field>}
-            {!product && !isPhoneProductCategory && Number(openingStock) > 0 && <Field label="Purchase cost per item (₹)"><input name="unit_cost" inputMode="decimal" required /></Field>}
           </div>
           {!product && isPhoneProductCategory && <p className="muted">Register each phone in Mobile Inventory to add stock.</p>}
+          {product && product.kind === 'quantity' && product.active &&
+            <Button className="quiet" type="button" onClick={() => open('addStock',product)}><Plus size={15} /> Add stock</Button>}
+        </>}
+        {action === 'addStock' && product && <>
+          <p className="muted">Current stock: <strong>{product.stock}</strong></p>
+          <div className="form-grid">
+            <Field label="Quantity to add"><input name="qty" type="number" min="1" max="2147483647" step="1" required /></Field>
+            <Field label="Purchase cost per unit (₹)"><input name="unit_cost" inputMode="decimal" min="0" required /></Field>
+          </div>
         </>}
         {(action === 'mobile' || action === 'stock') && <Field label={action === 'mobile' ? 'Device model' : 'Product'}><select name="product" required>
           <option value="">Select {action === 'mobile' ? 'device model' : 'product'}</option>

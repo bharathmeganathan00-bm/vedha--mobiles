@@ -27,7 +27,7 @@ type Draft = { lines: CartItem[]; customer: Customer; paper: Paper; interstate: 
 type Held = { id: string; saved: string; draft: Draft }
 type SparePart = { id: string; name: string; part_number: string; compatible_models: string[]; details: string; category_id: string | null; quantity: number; rate: number; gst_bps: number }
 type SpareCategory = { id: string; name: string }
-const blank = (paper: Paper): Draft => ({ lines: [], customer: walkIn, paper, interstate: false })
+const blank = (): Draft => ({ lines: [], customer: walkIn, paper: 'A5', interstate: false })
 const lineKey = (line: CartItem) => line.lineId ?? line.mobileId ?? line.sparePartId ?? line.productId ?? ''
 const hasIdentifier = (details?: WarrantyDetails | null) => !!(details?.imei1 || details?.imei2 || details?.serial)
 
@@ -42,7 +42,7 @@ export default function Billing() {
   const navigate = useNavigate()
   const draftKey = 'vedha:draft:' + shop.id + ':' + staff.user_id
   const heldKey = draftKey + ':held'
-  const [draft, setDraft] = useState(() => restore(draftKey, blank(shop.paper)))
+  const [draft, setDraft] = useState(() => restore(draftKey, blank()))
   const [held, setHeld] = useState(() => restore<Held[]>(heldKey, []))
   const [category, setCategory] = useState('')
   const [term, setTerm] = useState('')
@@ -260,7 +260,7 @@ export default function Billing() {
 
   function hold() {
     setHeld(current => [...current, { id: browserId(), saved: new Date().toISOString(), draft }])
-    setDraft(blank(shop.paper))
+    setDraft(blank())
     setMessage('Bill held.')
   }
 
@@ -318,7 +318,7 @@ export default function Billing() {
         if (!retry) setDraft({ ...draft, pending: undefined })
         throw new Error(response.error.message)
       }
-      setDraft(blank(shop.paper))
+      setDraft(blank())
       localStorage.removeItem(draftKey)
       setPayment(null)
       await query.invalidateQueries({ queryKey: ['products', shop.id] })
@@ -453,7 +453,7 @@ export default function Billing() {
     {dialog === 'camera' && <Modal title="Camera scanner" close={() => setDialog(null)}><Camera onRead={value => { setDialog(null); void lookup(value) }} /></Modal>}
     {editWarranty && <WarrantyItemForm line={editWarranty} close={() => setEditWarranty(null)} save={saveWarranty} />}
     {claimOpen && <CounterWarrantyClaims close={() => setClaimOpen(false)} />}
-    {dialog === 'clear' && <Modal title="Clear current bill?" close={() => setDialog(null)}><p>The cart and customer selection will be cleared.</p><Button className="danger" onClick={() => { setDraft(blank(shop.paper)); setDialog(null) }}>Clear bill</Button></Modal>}
+    {dialog === 'clear' && <Modal title="Clear current bill?" close={() => setDialog(null)}><p>The cart and customer selection will be cleared.</p><Button className="danger" onClick={() => { setDraft(blank()); setDialog(null) }}>Clear bill</Button></Modal>}
     {dialog === 'hold' && <Modal title="Held bills" close={() => setDialog(null)}>
       {held.length ? held.map(entry => <div className="list-row" key={entry.id}><div><strong>{entry.draft.customer.name ? <NoTranslate>{entry.draft.customer.name}</NoTranslate> : 'Walk-in'}</strong><small>{entry.draft.lines.length} lines · {money(totals(entry.draft.lines,'inclusive').total)}</small></div>
         <Button className="quiet" disabled={!!draft.lines.length || frozen} onClick={() => { setDraft(entry.draft); setHeld(current => current.filter(item => item.id !== entry.id)); setDialog(null) }}>Resume</Button></div>)
