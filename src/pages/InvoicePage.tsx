@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CreditCard, History, RotateCcw, SquarePen } from 'lucide-react'
 import { db, errorText, invoiceFields, result, rpc } from '../api'
-import { browserId, can, formatDate, invoiceIssueFields, invoiceIssueTime, paise, paymentMethods, rupees, type Invoice } from '../domain'
+import { browserId, can, formatDate, invoiceIssueFields, invoiceIssueTime, paise, paymentMethods, rupees, shopDate, type Invoice } from '../domain'
 import { Button, Empty, ErrorLine, Field, Loading, Modal, PageHeading } from '../ui'
 import InvoiceDocument from '../InvoiceDocument'
 import { useWorkspace } from '../workspace'
@@ -60,6 +60,7 @@ export default function InvoicePage() {
         await rpc('revise_invoice_details', {
           ...context, p_issued: issuedAt,
           p_customer: { ...invoice.customer, name: field('name'), phone: field('phone'), address: field('address'), gstin: field('gstin') },
+          p_reason: field('reason'),
         })
       }
       setOperation(null)
@@ -96,9 +97,12 @@ export default function InvoicePage() {
         {operation !== 'edit' && <Field label={operation === 'return' ? 'Refund method' : 'Payment method'}><select name="method">{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></Field>}
         {operation === 'edit' && <>
           {changeIssueTime && <div className="form-grid">
-            <Field label="Invoice date"><input name="issue_date" type="date" required defaultValue={issue.date} /></Field>
+            <Field label="Invoice date"><input name="issue_date" type="date" required max={shopDate()} defaultValue={issue.date} /></Field>
             <Field label="Invoice time (IST)"><input name="issue_time" type="time" required defaultValue={issue.time} /></Field>
           </div>}
+          {changeIssueTime && <Field label="Revision reason (required when changing date or time)">
+            <input name="reason" maxLength={300} placeholder="Reason for changing the invoice date" />
+          </Field>}
           <Field label="Customer name"><input name="name" defaultValue={invoice.customer.name} /></Field><Field label="Phone"><input name="phone" defaultValue={invoice.customer.phone} /></Field>
           <Field label="Address"><input name="address" defaultValue={invoice.customer.address} /></Field><Field label="GSTIN"><input name="gstin" defaultValue={invoice.customer.gstin} /></Field>
         </>}

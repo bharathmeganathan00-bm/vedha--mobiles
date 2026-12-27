@@ -371,6 +371,8 @@ kbd { border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; fon
 .print-controls select { min-width: 95px; }
 .print-workspace { background: #26334a; overflow: auto; padding: 20px; border-radius: 13px; border: 1px solid var(--border); }
 .invoice-paper { background: #fff; color: #111; margin: auto; text-align: left; font-family: Arial,sans-serif; font-size: 12px; overflow-wrap: anywhere; box-shadow: 0 9px 23px #11182760; }
+.bill-artwork-wrap { position: relative; }
+.bill-artwork-gstin-mask { position: absolute; background: white; }
 .invoice-paper img.bill-artwork { display: block; width: 100%; height: auto; }
 .document-logo { display: block; width: 16mm; height: auto; margin: 0 auto 5px; }
 .print-shop-details { text-align: center; margin-top: 5px; }
@@ -481,7 +483,7 @@ kbd { border: 1px solid var(--border); border-radius: 5px; padding: 2px 5px; fon
   .standalone-print, .app-layout, .app-layout.sidebar-collapsed, .app-content, .workspace-main, .print-workspace, .label-preview {
     display: block; overflow: visible; margin: 0; padding: 0; width: auto; max-width: none; background: white; border: 0; border-radius: 0;
   }
-  .invoice-paper { color: black; display: block; margin: 0; padding: 0 !important; width: 100% !important; min-height: 0 !important; box-shadow: none; }
+  .invoice-paper { color: black; display: block; margin: 0; box-shadow: none; }
   .invoice-paper tr, .invoice-totals, .invoice-paper footer { break-inside: avoid; }
   .invoice-table thead { display: table-header-group; }
   .invoice-paper img { print-color-adjust: exact; }

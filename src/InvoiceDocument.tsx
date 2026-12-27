@@ -46,7 +46,17 @@ function balanceRows(invoice: Invoice, t: (text: string) => string) {
 
 function shopDetails(invoice: Invoice, t: (text: string) => string) {
   const shop = invoice.shop_snapshot
-  return [shop.name, shop.address, shop.phone, shop.gstin && t('GSTIN') + ' ' + shop.gstin].filter(Boolean)
+  return [
+    shop.name, shop.address, shop.phone,
+    ...(invoice.mode !== 'none' && shop.gstin ? [t('GSTIN') + ' ' + shop.gstin] : []),
+  ].filter(Boolean)
+}
+
+const gstinMask: Record<Paper, { left: number; top: number; width: number; height: number }> = {
+  '58mm': { left: 0.34, top: 0.84, width: 0.32, height: 0.14 },
+  '80mm': { left: 0.34, top: 0.84, width: 0.32, height: 0.14 },
+  A5: { left: 0.34, top: 0.80, width: 0.32, height: 0.16 },
+  A4: { left: 0.34, top: 0.80, width: 0.32, height: 0.16 },
 }
 
 export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; paper: Paper; logo: string }) {
@@ -54,12 +64,19 @@ export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; pap
   const layout = paperLayout[paper]
   const thermal = paper.endsWith('mm')
   const shop = invoice.shop_snapshot
-  const showDetails = thermal || !shop.print_artwork
+  const showArtwork = shop.print_artwork
+  const showDetails = thermal || !showArtwork
+  const mask = gstinMask[paper]
   return <article className={'invoice-paper ' + (thermal ? 'invoice-thermal' : '')} style={{
-    width: layout.width + 'mm', padding: layout.margin + 'mm', minHeight: thermal ? undefined : layout.height + 'mm',
+    boxSizing: 'border-box', width: layout.width + 'mm', padding: layout.margin + 'mm', minHeight: thermal ? undefined : layout.height + 'mm',
   }}>
-    {shop.print_artwork
-      ? <img className="bill-artwork" src={billHeader(shop, paper)} alt={t('Original Vedha Mobile Service bill header')} />
+    {showArtwork
+      ? <div className="bill-artwork-wrap">
+        <img className="bill-artwork" src={billHeader(shop, paper)} alt={t('Original Vedha Mobile Service bill header')} />
+        {invoice.mode === 'none' && <span aria-hidden="true" className="bill-artwork-gstin-mask" style={{
+          left: mask.left * 100 + '%', top: mask.top * 100 + '%', width: mask.width * 100 + '%', height: mask.height * 100 + '%',
+        }} />}
+      </div>
       : <img className="document-logo" src={logo} alt="Vedha Mobiles" />}
     {showDetails && <div className="print-shop-details">{shopDetails(invoice, t).map((value, index) => <div key={index}>{value}</div>)}</div>}
     <h2>{invoice.status === 'cancelled' ? t('CANCELLED · ') : ''}{t(invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE')}</h2>
@@ -69,7 +86,7 @@ export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; pap
       <div><strong>{t('Customer')}</strong> {invoice.customer.name || t('Walk-in')}</div>
       {invoice.customer.phone && <div>{invoice.customer.phone}</div>}
       {invoice.customer.address && <div>{invoice.customer.address}</div>}
-      {invoice.customer.gstin && <div>{t('GSTIN')} {invoice.customer.gstin}</div>}
+      {invoice.mode !== 'none' && invoice.customer.gstin && <div>{t('GSTIN')} {invoice.customer.gstin}</div>}
       <div>{invoice.interstate ? t('Interstate supply') : t('Place of supply') + ' ' + shop.state}</div>
     </div>
     <table className="invoice-table">
@@ -98,13 +115,22 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: 
   const { width, height, margin } = paperLayout[paper]
   const thermal = paper.endsWith('mm')
   const invoiceShop = invoice.shop_snapshot
+  const showArtwork = invoiceShop.print_artwork
   const pdf = new jsPDF({ unit: 'mm', format: [width, height] })
   const fontSize = thermal ? 7 : 10
   pdf.setFontSize(fontSize)
-  const source = await getImage(invoiceShop.print_artwork ? billHeader(invoiceShop, paper) : logo)
-  const headerWidth = invoiceShop.print_artwork ? width - margin * 2 : 16
+  const source = await getImage(showArtwork ? billHeader(invoiceShop, paper) : logo)
+  const headerWidth = showArtwork ? width - margin * 2 : 16
   const headerHeight = source.naturalHeight * headerWidth / source.naturalWidth
-  pdf.addImage(source, invoiceShop.print_artwork ? margin : (width - headerWidth) / 2, margin, headerWidth, headerHeight)
+  pdf.addImage(source, showArtwork ? margin : (width - headerWidth) / 2, margin, headerWidth, headerHeight)
+  if (showArtwork && invoice.mode === 'none') {
+    const mask = gstinMask[paper]
+    pdf.setFillColor(255, 255, 255)
+    pdf.rect(
+      margin + headerWidth * mask.left, margin + headerHeight * mask.top,
+      headerWidth * mask.width, headerHeight * mask.height, 'F',
+    )
+  }
   let y = margin + headerHeight + 5
   const write = (value: string) => {
     const lines = pdf.splitTextToSize(value, width - margin * 2) as string[]
@@ -115,12 +141,15 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: 
       y += advance
     }
   }
-  if (thermal || !invoiceShop.print_artwork) shopDetails(invoice, t).forEach(write)
+  if (thermal || !showArtwork) shopDetails(invoice, t).forEach(write)
   write((invoice.status === 'cancelled' ? t('CANCELLED - ') : '') + t(invoice.mode === 'none' ? 'SALE RECEIPT' : 'TAX INVOICE'))
   if (invoice.billing_type === 'warranty') write(t('Warranty bill'))
   write(invoice.number + ' | ' + formatDate(invoice.issued_at))
   write(t('Customer') + ' ' + (invoice.customer.name || t('Walk-in')))
-  for (const detail of [invoice.customer.phone, invoice.customer.address, invoice.customer.gstin && t('GSTIN') + ' ' + invoice.customer.gstin]) {
+  for (const detail of [
+    invoice.customer.phone, invoice.customer.address,
+    ...(invoice.mode !== 'none' && invoice.customer.gstin ? [t('GSTIN') + ' ' + invoice.customer.gstin] : []),
+  ]) {
     if (detail) write(detail)
   }
   write(invoice.interstate ? t('Interstate supply') : t('Place of supply') + ' ' + invoiceShop.state)
@@ -153,6 +182,11 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
   }, [invoice.shop_snapshot])
   const layout = paperLayout[paper]
   const thermal = paper.endsWith('mm')
+  const printStyles = [
+    '@page { size: ' + layout.width + 'mm ' + layout.height + 'mm; margin: 0; }',
+    '.invoice-paper { box-sizing: border-box !important; width: ' + layout.width + 'mm !important; max-width: none !important; min-height: ' +
+      layout.height + 'mm !important; padding: ' + layout.margin + 'mm !important; }',
+  ].join(' ')
 
   async function action(pdf: boolean) {
     setBusy(true)
@@ -171,7 +205,7 @@ export default function InvoiceDocument({ invoice }: { invoice: Invoice }) {
   }
 
   return <>
-    <style media="print">{'@page { size: ' + layout.width + 'mm ' + layout.height + 'mm; margin: ' + layout.margin + 'mm; }'}</style>
+    <style media="print">{printStyles}</style>
     <div className="print-controls row">
       <Field label="Paper size"><select value={paper} onChange={event => setPaper(event.target.value as Paper)}>
         {paperSizes.map(size => <option key={size}>{size}</option>)}
