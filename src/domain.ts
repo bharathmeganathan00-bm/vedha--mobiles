@@ -56,6 +56,7 @@ export type CartItem = CartItemDetails & (
 export type InvoiceItem = {
   id: string; product_id: string | null; spare_part_id?: string | null; mobile_id?: string | null; snapshot: ItemSnapshot
   qty: number; rate: number; gst_bps: number; discount: number; taxable: number; tax: number; total: number; returned_qty: number
+  superseded?: boolean
 }
 export type Invoice = {
   id: string; number: string; issued_at: string; customer: Customer; shop_snapshot: Shop

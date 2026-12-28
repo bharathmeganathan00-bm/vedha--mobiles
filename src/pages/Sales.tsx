@@ -23,7 +23,8 @@ export default function Sales() {
     return (!start || key >= start) && (!end || key <= end) && (!mode || mode === invoice.mode)
       && (!method || invoice.payments.some(entry => entry.method === method))
       && [invoice.number,invoice.customer.name, invoice.customer.phone,
-        ...invoice.sales_invoice_items.flatMap(item => [item.snapshot.name,item.snapshot.model,item.snapshot.variant,item.snapshot.imei1,item.snapshot.imei2,item.snapshot.serial]),
+        ...invoice.sales_invoice_items.filter(item => !item.superseded)
+          .flatMap(item => [item.snapshot.name,item.snapshot.model,item.snapshot.variant,item.snapshot.imei1,item.snapshot.imei2,item.snapshot.serial]),
       ].join(' ').toLowerCase().includes(search.toLowerCase().trim())
   })
 

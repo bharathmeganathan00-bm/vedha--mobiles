@@ -469,6 +469,15 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     expect(await stock(phone)).toBe(2)
     expect((await pg.query('select status from public.mobile_units where id=$1',[second])).rows)
       .toEqual([{ status: 'available' }])
+    const invoice = (await pg.query<{ issued_at: Date; customer: object }>(
+      'select issued_at,customer from public.sales_invoices where id=$1',[bill])).rows[0]
+    await pg.query('select public.revise_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[
+      shop,bill,randomUUID(),invoice.issued_at,invoice.customer,'inclusive',false,'A5',
+      [{ productId:phone,mobileId:first,qty:1,rate:1500000,discount:0 }],[{ method:'Cash',amount:1500000 }],'Correcting device details',
+    ])
+    expect(await stock(phone)).toBe(2)
+    expect((await pg.query('select status from public.mobile_units where id=$1',[first])).rows)
+      .toEqual([{ status: 'sold' }])
   })
 
   it('records both IMEIs, rejects duplicates and issues a warranty', async () => {
@@ -598,7 +607,7 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
       .toEqual([{ subtotal: 15000,tax: 2700,total: 17700,paid: 13000,interstate: true }])
   })
 
-  it('changes a non-GST issue timestamp without a reason and retains its audit history', async () => {
+  it('changes a non-GST issue timestamp with a reason and retains its audit history', async () => {
     await pg.query('update public.shops set allow_no_tax=true where id=$1',[shop])
     const id = await product('quantity',2,20000,30)
     const bill = await sale([{ productId: id,qty: 1 }],20000,{ mode: 'none' })
@@ -607,27 +616,106 @@ describe('Supabase migration transactions in embedded PostgreSQL', () => {
     const beforeWarranty = (await pg.query(
       'select w.starts_on,w.expires_on from public.warranties w join public.sales_invoice_items i on i.id=w.item_id where i.invoice_id=$1',[bill])).rows
     const earlier = '2025-03-10T18:45:00+05:30'
-    const revised = 'select public.revise_invoice_details($1,$2,$3,$4)'
-    await pg.query(revised,[shop,bill,earlier,before.customer])
-    await pg.query(revised,[shop,bill,earlier,before.customer])
+    const revised = 'select public.revise_invoice_details($1,$2,$3,$4,$5)'
+    const reason = 'Correcting the receipt date'
+    await pg.query(revised,[shop,bill,earlier,before.customer,reason])
+    await pg.query(revised,[shop,bill,earlier,before.customer,reason])
     const after = (await pg.query<{ number: string; issued_at: Date }>(
       'select number,issued_at from public.sales_invoices where id=$1',[bill])).rows[0]
     expect(after).toEqual({ number: before.number, issued_at: new Date('2025-03-10T13:15:00Z') })
     const log = (await pg.query<{ reason: string; original: Date; changed: Date; changed_by: string }>(
       "select reason,(previous->>'issued_at')::timestamptz as original,(current->>'issued_at')::timestamptz as changed,changed_by from public.invoice_revisions where invoice_id=$1",[bill])).rows
-    expect(log).toEqual([{ reason:'Invoice date and time updated',original:before.issued_at,changed:after.issued_at,changed_by:owner }])
+    expect(log).toEqual([{ reason,original:before.issued_at,changed:after.issued_at,changed_by:owner }])
     expect((await pg.query(
       'select w.starts_on,w.expires_on from public.warranties w join public.sales_invoice_items i on i.id=w.item_id where i.invoice_id=$1',[bill])).rows).toEqual(beforeWarranty)
     expect(await stock(id)).toBe(1)
 
     const gst = await sale([{ productId: id,qty: 1 }],20000)
-    await expect(pg.query(revised,[shop,gst,earlier,before.customer])).rejects.toThrow('posted GST invoice')
+    const gstBefore = (await pg.query<{ issued_at: Date; customer: object; total: number }>(
+      'select issued_at,customer,total from public.sales_invoices where id=$1',[gst])).rows[0]
+    const gstCustomer = { name:'Updated GST customer',phone:'9876543210',address:'New address',gstin:'29ABCDE1234F1Z5' }
+    await pg.query(revised,[shop,gst,gstBefore.issued_at,gstCustomer,null])
+    expect((await pg.query<{ issued_at: Date; customer: object; total: number }>(
+      'select issued_at,customer,total from public.sales_invoices where id=$1',[gst])).rows[0])
+      .toEqual({ ...gstBefore, customer: gstCustomer })
+    expect((await pg.query<{ reason: string }>(
+      'select reason from public.invoice_revisions where invoice_id=$1',[gst])).rows)
+      .toEqual([{ reason:'Customer details updated' }])
+    await expect(pg.query(revised,[shop,gst,earlier,gstCustomer,null])).rejects.toThrow('GST invoice date and time cannot be changed')
     try {
       await access(cashier)
-      await expect(pg.query(revised,[shop,bill,'2026-09-01T10:00:00+05:30',before.customer])).rejects.toThrow('Your role cannot')
+      await expect(pg.query(revised,[shop,bill,'2026-09-01T10:00:00+05:30',before.customer,reason])).rejects.toThrow('Your role cannot')
     } finally {
       await access(owner)
     }
+  })
+
+  it('revises all invoice fields while retaining prior return credits and adjusting stock', async () => {
+    const first = await product('quantity',5,20000,30)
+    const second = await product('quantity',4,30000)
+    const customer = (await pg.query<{ id: string }>(
+      "insert into public.customers(shop_id,name) values($1,'Revision customer') returning id",[shop])).rows[0].id
+    const bill = await sale([{ productId:first,qty:2 }],20000,{ mode:'inclusive',customer })
+    const returnedLine = (await pg.query<{ id: string }>(
+      'select id from public.sales_invoice_items where invoice_id=$1 and not superseded',[bill])).rows[0].id
+    await pg.query("select public.return_sale_item($1,$2,$3,1,'Customer return',true,'UPI',$4)",[shop,bill,returnedLine,randomUUID()])
+    const prior = (await pg.query<{ issued_at: Date; customer: object }>(
+      'select issued_at,customer from public.sales_invoices where id=$1',[bill])).rows[0]
+    const request = randomUUID()
+    const revise = `select public.revise_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
+    const args = [shop,bill,request,prior.issued_at,prior.customer,'exclusive',true,'A4',
+      [{ productId:second,qty:1,rate:30000,discount:0 }],
+      [{ method:'Card',amount:10000 },{ method:'UPI',amount:-5000 }],'Correcting products and tax']
+    await pg.query(revise,args)
+    await pg.query(revise,args)
+
+    expect(await stock(first)).toBe(5)
+    expect(await stock(second)).toBe(3)
+    expect((await pg.query<{ total: number; tax: number; paid: number; mode: string; interstate: boolean; paper: string }>(
+      'select total,tax,paid,mode,interstate,paper from public.sales_invoices where id=$1',[bill])).rows[0])
+      .toEqual({ total:35400,tax:5400,paid:10000,mode:'exclusive',interstate:true,paper:'A4' })
+    expect((await pg.query<{ name: string; qty: number; superseded: boolean }>(
+      `select i.snapshot->>'name' as name,i.qty,i.superseded from public.sales_invoice_items i
+        where i.invoice_id=$1 order by i.superseded desc`,[bill])).rows)
+      .toEqual([{ name:'Test quantity',qty:2,superseded:true },{ name:'Test quantity',qty:1,superseded:false }])
+    expect((await pg.query('select amount,refunded from public.sales_returns where invoice_id=$1',[bill])).rows)
+      .toEqual([{ amount:20000,refunded:5000 }])
+    expect((await pg.query<{ method: string; amount: number }>(
+      'select method,amount from public.payments where invoice_id=$1 order by amount',[bill])).rows)
+      .toEqual([{ method:'UPI',amount:-5000 },{ method:'Card',amount:10000 }])
+    expect((await pg.query('select request_id from public.invoice_revisions where invoice_id=$1',[bill])).rows)
+      .toEqual([{ request_id:request }])
+
+    await expect(pg.query(revise,[shop,bill,randomUUID(),prior.issued_at,prior.customer,'exclusive',true,'A4',
+      [{ productId:second,qty:1,rate:30000,discount:0 }],
+      [{ method:'Card',amount:20401 },{ method:'UPI',amount:-5000 }],'Invalid overpayment']))
+      .rejects.toThrow('Payments exceed the revised balance')
+    expect(await stock(first)).toBe(5)
+    expect(await stock(second)).toBe(3)
+  })
+
+  it('reconciles spare-part stock when replacing an invoice item', async () => {
+    const original = (await pg.query<{ id: string }>(
+      "select id from public.spare_part_categories where shop_id=$1 and name='Original'",[shop],
+    )).rows[0].id
+    const spare = (await pg.query<{ id: string }>(
+      `insert into public.spare_parts(shop_id,name,quantity,rate,unit_cost,gst_bps,category_id)
+       values($1,'Revised spare',3,10000,7000,0,$2) returning id`,[shop,original],
+    )).rows[0].id
+    const productId = await product('quantity',2,20000)
+    const bill = await sale([{ productId,qty:1 }],20000)
+    const invoice = (await pg.query<{ issued_at: Date; customer: object }>(
+      'select issued_at,customer from public.sales_invoices where id=$1',[bill])).rows[0]
+    await pg.query('select public.revise_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[
+      shop,bill,randomUUID(),invoice.issued_at,invoice.customer,'exclusive',false,'A5',
+      [{ sparePartId:spare,qty:1,rate:10000,discount:0 }],[{ method:'Cash',amount:10000 }],'Replacing item with spare part',
+    ])
+    expect(await stock(productId)).toBe(2)
+    expect((await pg.query('select quantity from public.spare_parts where id=$1',[spare])).rows)
+      .toEqual([{ quantity:2 }])
+    expect((await pg.query<{ spare_part_id: string; superseded: boolean; spare_stock_deducted: boolean }>(
+      'select spare_part_id,superseded,spare_stock_deducted from public.sales_invoice_items where invoice_id=$1 order by superseded desc',[bill])).rows)
+      .toEqual([{ spare_part_id:null,superseded:true,spare_stock_deducted:false },{ spare_part_id:spare,superseded:false,spare_stock_deducted:true }])
   })
 
   it('lets Staff check out and print their own invoices while protecting management actions', async () => {

@@ -91,7 +91,7 @@ export function InvoiceArtwork({ invoice, paper, logo }: { invoice: Invoice; pap
     </div>
     <table className="invoice-table">
       <thead><tr><th>{t('Item')}</th><th>{t('Qty')}</th>{!thermal && <><th>{t('Rate')}</th>{invoice.mode !== 'none' && <><th>{t('Discount')}</th><th>{t('Tax')}</th></>}</>}<th>{t('Amount')}</th></tr></thead>
-      <tbody>{invoice.sales_invoice_items.map(item => <tr key={item.id}>
+      <tbody>{invoice.sales_invoice_items.filter(item => !item.superseded).map(item => <tr key={item.id}>
         <td><strong>{item.snapshot.name}</strong>{description(item, t).map(value => <small key={value}>{value}</small>)}</td>
         <td>{item.qty}</td>{!thermal && <><td>{rupees(item.rate)}</td>{invoice.mode !== 'none' && <><td>{rupees(item.discount)}</td><td>{rupees(item.tax)}</td></>}</>}
         <td>{rupees(item.total)}</td>
@@ -174,7 +174,7 @@ async function downloadInvoice(invoice: Invoice, paper: Paper, logo: string, t: 
       : invoice.mode === 'none'
         ? [t('Item'), t('Qty'), t('Rate'), t('Amount')]
         : [t('Item'), t('Qty'), t('Rate'), t('Discount'), t('Tax'), t('Amount')]],
-    body: invoice.sales_invoice_items.map(item => [
+    body: invoice.sales_invoice_items.filter(item => !item.superseded).map(item => [
       [item.snapshot.name, ...description(item, t)].join('\n'), item.qty,
       ...(thermal ? [] : [rupees(item.rate), ...(invoice.mode === 'none' ? [] : [rupees(item.discount), rupees(item.tax)])]), rupees(item.total),
     ]),
